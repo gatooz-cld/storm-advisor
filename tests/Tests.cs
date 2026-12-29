@@ -68,6 +68,12 @@ static class T
         Ok(L4(new[] { new Box(400, 500, 300, 575) }, none, none)[0] == null, "carte en bas d'écran : panneau");
         Ok(L4(four, new[] { new Box(960, 870, 260, 200) }, none).All(x => x == null), "une carte bloquée : rangée entière dans le panneau");
         var grid = L4(new[] { new Box(100, 100, 200, 200), new Box(100, 400, 200, 200) }, none, none); Ok(grid[0].Value.Y < 400 && grid[1].Value.Y > 600, "deux rangées");
+        // Fenêtre « Choisissez un pilier » mesurée sur une vraie capture : deux boutons côte à côte barrent la carte du milieu.
+        var three = new[] { new Box(573, 560, 234, 306), new Box(843, 560, 234, 306), new Box(1113, 560, 234, 306) };
+        var bars = new[] { new Box(716, 884, 212, 36), new Box(925, 880, 44, 44), new Box(986, 884, 218, 36) };
+        var pp = L4(three, new[] { new Box(950, 910, 24, 18) }, bars);
+        Ok(pp.All(x => x != null) && pp.Select(x => x.Value.Y).Distinct().Count() == 1, "3 piliers : lettres alignées");
+        Ok(!pp.Any(x => bars.Any(b => b.Hits(x.Value))) && pp.All(x => x.Value.Y + 46 < 994), "piliers : ni boutons ni barre du bas");
         // Départage
         var cmp = new[] { 54f, 48, 44, 41 }.Select(x => new Rating(x)).ToList(); Rating.Compare(cmp);
         Ok(string.Concat(cmp.Select(x => x.Grade)) == "BCCD" && string.Concat(cmp.Select(x => x.Rank)) == "1234", "départage : " + string.Concat(cmp.Select(x => x.Grade + x.Rank)));

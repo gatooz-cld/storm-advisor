@@ -33,7 +33,7 @@ namespace StormAdvisor
                 if (row.Count == 0) row.Add(left[0]);
                 left.RemoveAll(row.Contains);
                 float bottom = row.Max(i => cards[i].Y + cards[i].H);
-                for (int step = 0; step < 4; step++)
+                for (int step = 0; step < 6; step++)
                 {
                     float y = bottom + size * (0.12f + 0.3f * step);
                     if (y + size > screenH) break;
