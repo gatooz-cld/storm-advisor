@@ -108,7 +108,10 @@ static class T
         Ok(Bd("Forager's Camp", x => { x.MapKnown.Add("Deposit"); x.Nodes["[Food Raw] Roots"] = new[] { 1, 2 }; }) > Bd("Forager's Camp") && Bd("Forager's Camp", x => x.MapKnown.Add("Deposit")) < Bd("Forager's Camp"), "camp : gisements > inconnu > aucun");
         Ok(Bd("SmallFarm", x => { x.MapKnown.Add("Grass"); x.FertileSoil = 40; }) > Bd("SmallFarm", x => x.MapKnown.Add("Grass")) + 8, "ferme : terre fertile");
         Ok(new[] { ("SmallFarm", "[Food Raw] Vegetables"), ("SmallFarm", "[Food Raw] Grain"), ("Homestead", "[Food Raw] Mushrooms"), ("Plantation", "[Mat Raw] Plant Fibre") }.All(q => new Scorer(City(x => { x.Built[q.Item1] = 1; x.MapKnown.UnionWith(new[] { "Deposit", "Grass" }); x.FertileSoil = 5; })).CanProduce(q.Item2)), "une ferme produit toutes ses cultures, sans gisement");
-        Action<Ctx> soil = x => { x.MapKnown.Add("Grass"); x.FertileSoil = 5; }; Ok(Bd("SmallFarm", soil) == Bd("SmallFarm", x => { x.MapKnown.Add("Grass"); x.FertileSoil = 60; }), "le type et la quantité de terre ne changent pas la note");
+        Action<Ctx> soil = x => { x.MapKnown.Add("Grass"); x.FertileSoil = 5; }; float Fm(int n, int built = 0) => Bd("SmallFarm", x => { x.MapKnown.Add("Grass"); x.FertileSoil = n; if (built > 0) x.Built["Plantation"] = built; });
+        Console.WriteLine("  FERME " + string.Join(" · ", new[] { 0, 5, 10, 20, 30, 40, 80 }.Select(n => n + " cases " + Fm(n).ToString("0"))));
+        Ok(Fm(0) < Fm(5) && Fm(5) < Fm(15) && Fm(15) < Fm(30) && Fm(30) < Fm(40) && Fm(40) == Fm(80), "plus il y a de terre fertile, mieux la ferme est notée");
+        Ok(Fm(5) < Bd("SmallFarm") && Bd("SmallFarm") < Fm(40), "terre non lue : note neutre"); Ok(Fm(30, 1) < Fm(30), "terre partagée avec une ferme déjà bâtie");
         Ok(Bd("Bakery", x => { soil(x); x.Built["SmallFarm"] = 1; }) >= Bd("Bakery", soil), "une ferme rend les recettes à base de cultures plus faciles");
         Action<Ctx> late = x => { x.Reputation = 16; x.ReputationGoal = 18; }, danger = x => { x.Impatience = 12; x.ImpatienceMax = 14; };
         Ok(Bd("Smelter", late) < Bd("Smelter") && Bd("SmallFarm", late) < Bd("SmallFarm"), "victoire proche : moins d'investissement");

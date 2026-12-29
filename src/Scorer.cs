@@ -342,9 +342,13 @@ namespace StormAdvisor
             float soft = c.Year <= 1 ? 0.6f : 1;   // en début de partie, presque tout reste à découvrir
             if (farm && b.Kind == "Farm" && c.MapKnown.Contains("Grass"))
             {
-                // La qualité du sol ne compte pas ; seule l'absence totale de terre découverte retarde la ferme.
-                if (c.FertileSoil == 0) r.Add(-10 * soft, "pas encore de terre fertile découverte");
-                else r.Add(5, "terre fertile disponible (" + c.FertileSoil + " cases)");
+                // Toute terre fertile accepte toutes les cultures, mais sa quantité compte : peu de cases, peu de récolte.
+                // Les fermes déjà bâties se partagent la même terre.
+                int farms = FarmB.Count(x => c.Built.ContainsKey(x) && c.Built[x] > 0 && Db.Buildings.ContainsKey(x) && Db.Buildings[x].Kind == "Farm");
+                float share = c.FertileSoil / (float)(farms + 1), v = Math.Min(9, -16 + share * 0.625f);   // 0 case : -16 ; environ 26 : neutre ; 40 et plus : +9
+                string cells = c.FertileSoil + (c.FertileSoil > 1 ? " cases" : " case") + (farms > 0 ? " à partager avec " + farms + (farms > 1 ? " fermes" : " ferme") : "");
+                if (v < 0) r.Add(v * soft, c.FertileSoil == 0 ? "pas encore de terre fertile découverte" : "peu de terre fertile (" + cells + ")");
+                else r.Add(v, "terre fertile suffisante (" + cells + ")");
             }
             string kind = NodeKind(b);
             if (kind == null || !c.MapKnown.Contains(kind)) return;
