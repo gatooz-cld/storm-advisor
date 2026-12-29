@@ -137,6 +137,10 @@ static class T
         Facts Two() { var x = new Facts(); x.Races["Beaver"] = 4; return x; }
         Ok(new Scorer(City(x => x.Homes = 20)).Newcomers(Two()).Score > new Scorer(City(x => x.Homes = 12)).Newcomers(Two()).Score, "logements libres");
         Console.WriteLine("  ORDRES " + string.Join(" · ", new[] { "I Clearing Glades", "II Routes", "II Dangerous Glades", "IV TO Forbidden Glade", "II Happy Beavers", "II Happy Foxes", "II Cysts", "II Engines", "II Paths", "II Beaver Population", "I TO Sold Amber", "III Farmfields" }.Select(x => x + " " + Od(x).ToString("0"))));
+        // Fenêtre posée devant le choix (encyclopédie…)
+        bool wf = false; Ok(!Layout.Covered(0, 8, ref wf) && !wf, "jamais vue devant : on n'efface rien"); Ok(!Layout.Covered(8, 0, ref wf) && wf, "choix au premier plan");
+        Ok(!Layout.Covered(6, 2, ref wf), "une infobulle sur une carte ne cache pas les lettres"); Ok(!Layout.Covered(0, 0, ref wf), "mesure absente : comme avant");
+        Ok(Layout.Covered(0, 8, ref wf) && Layout.Covered(1, 7, ref wf), "encyclopédie ouverte : lettres cachées"); Ok(!Layout.Covered(8, 0, ref wf), "encyclopédie fermée : lettres de retour");
         // Départage
         var cmp = new[] { 54f, 48, 44, 41 }.Select(x => new Rating(x)).ToList(); Rating.Compare(cmp);
         Ok(string.Concat(cmp.Select(x => x.Grade)) == "BCCD" && string.Concat(cmp.Select(x => x.Rank)) == "1234", "départage : " + string.Concat(cmp.Select(x => x.Grade + x.Rank)));

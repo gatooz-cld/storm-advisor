@@ -15,10 +15,10 @@ namespace StormAdvisor
     [BepInPlugin("gatooz.stormadvisor", "Storm Advisor", Version)]
     public class Plugin : BaseUnityPlugin
     {
-        public const string Version = "0.5.5";
+        public const string Version = "0.5.6";
 
         class Slot { public object Option; public RectTransform Rect; public Rating Rating; }
-        class Root { public Component Comp; public Kind? Kind; public bool Shown; public float ShownAt, NextLook; }
+        class Root { public bool WasFront; public Component Comp; public Kind? Kind; public bool Shown; public float ShownAt, NextLook; }
         int typeCursor; Root current;
         readonly System.Diagnostics.Stopwatch watch = new System.Diagnostics.Stopwatch();
         int ticks; double totalMs, maxMs, choiceMs, searchMs; int choiceTicks; float measuredSince;
@@ -96,6 +96,7 @@ namespace StormAdvisor
             float now = Time.unscaledTime;
             if (now < errorUntil) return;
             if (active && (current == null || !Visible(current.Comp))) { active = false; nextScan = 0; }   // fenêtre fermée : les lettres partent aussitôt
+            if (active && now >= nextCover) { nextCover = now + 0.1f; covered = Covered(); }
             if (now < nextScan) return;
             if (ticks == 0) measuredSince = now;
             watch.Reset(); watch.Start();
@@ -113,6 +114,17 @@ namespace StormAdvisor
                 active = false; slots.Clear(); errorUntil = now + 10;
                 Logger.LogError(e);
             }
+        }
+
+        bool covered; float nextCover;
+        /// <summary>L'encyclopédie, un menu ou toute autre fenêtre est-elle ouverte par-dessus le choix ?</summary>
+        bool Covered()
+        {
+            var points = new List<Vector2>();
+            foreach (var s in slots) { Box b; if (ScreenBox(s.Rect, out b)) { points.Add(new Vector2(b.X + b.W * 0.5f, b.Y + b.H * 0.3f)); points.Add(new Vector2(b.X + b.W * 0.5f, b.Y + b.H * 0.7f)); } }
+            int mine = 0, others = 0;
+            foreach (var g in Pointer.Top(points)) { if (g == null) continue; if (g.transform.IsChildOf(current.Comp.transform)) mine++; else others++; }
+            return Layout.Covered(mine, others, ref current.WasFront);
         }
 
         void Say(string s, float seconds = 4) { message = s; messageUntil = Time.unscaledTime + seconds; }
@@ -193,7 +205,7 @@ namespace StormAdvisor
             foreach (var r in roots)
             {
                 if (!Visible(r.Comp)) { r.Shown = false; continue; }
-                if (!r.Shown) { r.Shown = true; r.ShownAt = now; r.NextLook = 0; }
+                if (!r.Shown) { r.Shown = true; r.ShownAt = now; r.NextLook = 0; r.WasFront = false; }
                 if (now < r.NextLook || (r.Kind == Kind.Order && (!InPopup(r.Comp) || (orderPick && !IsOrderPick(r))))) continue;
                 var s = FindSlots(r.Comp, r.Kind.Value);
                 // Un panneau permanent sans choix n'est revu que toutes les 2 s ; une fenêtre qui vient de s'ouvrir, à chaque passage.
@@ -215,6 +227,7 @@ namespace StormAdvisor
             foreach (var s in found) s.Rating = game.Rate(s.Option, kind, scorer);
             slots = found.Where(s => s.Rating != null).ToList();
             Rating.Compare(slots.Select(s => s.Rating).ToList());
+            if (!active) { covered = false; nextCover = 0; }
             active = slots.Count > 0;
             texts = active ? TextBoxes(from.Comp) : new List<Box>();
         }
@@ -390,7 +403,7 @@ namespace StormAdvisor
                 line.fontSize = Mathf.RoundToInt(18 * k);
                 GUI.DrawTexture(new Rect(12 * k, 12 * k, 760 * k, 34 * k), panel); GUI.Label(new Rect(22 * k, 18 * k, 740 * k, 26 * k), message, line);
             }
-            if (!active || slots.Count == 0) return;
+            if (!active || covered || slots.Count == 0) return;
 
             float top = slots.Max(s => s.Rating.Score);
             if (!topLeftOnly.Value)
@@ -441,6 +454,19 @@ namespace StormAdvisor
             part("Réglages", () => sb.AppendLine(string.Format("effets {0}, bâtiments {1}, produits {2}, ordres {3}, espèces {4}", game.Effects.Count, game.Buildings.Count, game.Goods.Count, game.Orders.Count, game.Races.Count)));
             part("Piliers proposés", () => { var c = game.CornerstoneOptions(); sb.AppendLine(c == null ? "NON LUS" : string.Join(", ", c.ToArray())); });
             part("Notes affichées", () => { foreach (var s in slots) sb.AppendLine(kind + " | n°" + s.Rating.Rank + " " + s.Rating.Grade + " " + s.Rating.Score.ToString("0") + " | " + s.Rating.Title + " | " + s.Rating.Reasons(9)); });
+            part("Premier plan", () =>
+            {
+                sb.AppendLine("mesure " + Pointer.State + " ; choix caché=" + covered);
+                foreach (var s in slots)
+                {
+                    Box b; if (!ScreenBox(s.Rect, out b)) continue;
+                    foreach (var g in Pointer.Top(new[] { new Vector2(b.X + b.W * 0.5f, b.Y + b.H * 0.3f) }))
+                    {
+                        var names = new List<string>(); for (var t = g == null ? null : g.transform; t != null; t = t.parent) names.Insert(0, t.name);
+                        sb.AppendLine(s.Rating.Title + " : " + (names.Count == 0 ? "rien" : string.Join("/", names.ToArray())));
+                    }
+                }
+            });
             part("Placement", () =>
             {
                 Func<Box, string> str = b => string.Format("x={0:0} y={1:0} l={2:0} h={3:0}", b.X, b.Y, b.W, b.H);

@@ -34,6 +34,17 @@ namespace StormAdvisor
         }
 
         /// <summary>
+        /// Une autre fenêtre cache-t-elle le choix ? Oui si, sur la plupart des points des cartes, l'élément au premier plan
+        /// n'appartient pas à la fenêtre du choix. Une infobulle sur une seule carte ne suffit donc pas.
+        /// « wasFront » : on n'y croit que si la fenêtre a déjà été vue au premier plan, sinon la mesure n'est pas fiable.
+        /// </summary>
+        public static bool Covered(int mine, int others, ref bool wasFront)
+        {
+            if (mine > others) wasFront = true;
+            return wasFront && others > mine;
+        }
+
+        /// <summary>
         /// Pose chaque lettre à cheval sur le coin en haut à gauche de sa carte. Si l'une d'elles toucherait un texte,
         /// toutes remontent un peu (jamais vers la gauche : elles mordraient sur la carte voisine).
         /// </summary>
