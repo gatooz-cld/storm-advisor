@@ -118,6 +118,9 @@ static class T
         foreach (var l0 in new[] { 3, 2, 1, 0 }) Console.WriteLine("  FERTILITE " + l0 + " : " + string.Join(" · ", new[] { 0, 10, 20, 40 }.Select(n => n + " cases " + Fl(l0, n).ToString("0"))));
         Ok(Fl(3, 0) > Fl(2, 0) + 4 && Fl(2, 0) > Fl(1, 0) + 10 && Fl(1, 0) > Fl(0, 0) + 5, "rien découvert : la fertilité annoncée décide");
         Ok(Fl(3, 0) > Fl(1, 20) && Fl(2, 0) > Fl(1, 10), "fertile non découvert > peu fertile découvert"); Ok(new[] { 0, 1, 2, 3 }.All(l0 => Fl(l0, 40) > Fl(l0, 10) && Fl(l0, 10) > Fl(l0, 0)), "à fertilité égale, la découverte compte encore");
+        string Why3(Action<Ctx> a) => new Scorer(City(a)).Building("SmallFarm").Reasons(3); Console.WriteLine("  RAISONS " + Why3(x => { x.SoilLevel = 2; x.MapKnown.Add("Grass"); x.FertileSoil = 12; }));
+        Ok(Why3(x => { x.SoilLevel = 1; x.MapKnown.Add("Grass"); x.FertileSoil = 12; }).StartsWith("Terre fertile : carte peu fertile, 12 cases ·") && Why3(null).StartsWith("Terre fertile : carte non lue, cases non lues") && Why3(x => { x.SoilLevel = 3; x.MapKnown.Add("Grass"); }).Contains("carte très fertile, aucune case découverte"), "la fertilité est toujours visible sur une ferme");
+        Ok(!new Scorer(City()).Building("Bakery").Reasons(3).Contains("fertile"), "pas de fertilité hors des fermes");
         Console.WriteLine("  FERME " + string.Join(" · ", new[] { 0, 5, 10, 20, 30, 40, 80 }.Select(n => n + " cases " + Fm(n).ToString("0"))));
         Ok(Fm(0) < Fm(5) && Fm(5) < Fm(15) && Fm(15) < Fm(30) && Fm(30) < Fm(40) && Fm(40) == Fm(80), "plus il y a de terre fertile, mieux la ferme est notée");
         Ok(Fm(5) < Bd("SmallFarm") && Bd("SmallFarm") < Fm(40), "terre non lue : note neutre"); Ok(Fm(30, 1) < Fm(30), "terre partagée avec une ferme déjà bâtie");

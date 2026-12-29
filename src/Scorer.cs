@@ -44,6 +44,8 @@ namespace StormAdvisor
         public float Score;
         public List<KeyValuePair<float, string>> Why = new List<KeyValuePair<float, string>>();
         public string Title;
+        /// <summary>Information toujours affichée en premier (fertilité pour une ferme).</summary>
+        public string Pinned;
         /// <summary>Place parmi les choix proposés ensemble (1 = meilleur, ex æquo possibles), 0 = seul.</summary>
         public int Rank;
         public bool Personal;
@@ -53,7 +55,7 @@ namespace StormAdvisor
         public static string ToGrade(float s) { return s >= 85 ? "S" : s >= 70 ? "A" : s >= 55 ? "B" : s >= 40 ? "C" : s >= 25 ? "D" : "E"; }
         public string Reasons(int max)
         {
-            return string.Join(" · ", Why.OrderByDescending(w => Math.Abs(w.Key)).Take(max).Select(w => (w.Key >= 0 ? "+ " : "– ") + w.Value).ToArray());
+            return (Pinned == null ? "" : Pinned + (Why.Count > 0 && max > 0 ? " · " : "")) + string.Join(" · ", Why.OrderByDescending(w => Math.Abs(w.Key)).Take(max).Select(w => (w.Key >= 0 ? "+ " : "– ") + w.Value).ToArray());
         }
         /// <summary>
         /// Départage des choix proposés ensemble : l'écart de chacun avec la médiane est doublé (15 points de plus au maximum),
@@ -343,13 +345,14 @@ namespace StormAdvisor
         void Map(BuildingInfo b, Rating r, bool farm, bool camp)
         {
             float soft = c.Year <= 1 ? 0.6f : 1;   // en début de partie, presque tout reste à découvrir
+            string soil = "cases non lues";
             // La fertilité annoncée de la carte passe avant ce qui est déjà découvert.
             if (farm && c.SoilLevel.HasValue)
             {
-                if (c.SoilLevel == 0) r.Add(-18, "carte sans terre fertile naturelle");
-                else if (c.SoilLevel == 1) r.Add(-9, "carte peu fertile");
-                else if (c.SoilLevel == 2) r.Add(4, "carte moyennement fertile");
-                else r.Add(9, "carte très fertile");
+                if (c.SoilLevel == 0) r.Add(-18, null);
+                else if (c.SoilLevel == 1) r.Add(-9, null);
+                else if (c.SoilLevel == 2) r.Add(4, null);
+                else r.Add(9, null);
             }
             if (farm && b.Kind == "Farm" && c.MapKnown.Contains("Grass"))
             {
@@ -361,9 +364,12 @@ namespace StormAdvisor
                 else if (c.SoilLevel >= 2) v = Math.Min(8, (c.SoilLevel >= 3 ? -2 : -4) + share * 0.3f);   // il en reste sûrement à découvrir
                 else v = Math.Min(c.SoilLevel == 1 ? 9 : 20, -6 + share * (c.SoilLevel == 1 ? 0.4f : 0.625f));
                 string cells = c.FertileSoil + (c.FertileSoil > 1 ? " cases" : " case") + (farms > 0 ? " à partager avec " + farms + (farms > 1 ? " fermes" : " ferme") : "");
-                if (v < 0) r.Add(v * soft, c.FertileSoil == 0 ? "pas encore de terre fertile découverte" : "encore peu de terre fertile découverte (" + cells + ")");
-                else r.Add(v, "terre fertile découverte (" + cells + ")");
+                if (v < 0) r.Add(v * soft, null);
+                else r.Add(v, null);
+                soil = c.FertileSoil == 0 ? "aucune case découverte" : cells;
             }
+            if (farm && b.Kind == "Farm")
+                r.Pinned = "Terre fertile : " + (!c.SoilLevel.HasValue ? "carte non lue" : new[] { "aucune sur cette carte", "carte peu fertile", "carte moyenne", "carte très fertile" }[c.SoilLevel.Value]) + ", " + soil;
             string kind = NodeKind(b);
             if (kind == null || !c.MapKnown.Contains(kind)) return;
             bool small = b.Name.StartsWith("Primitive");
