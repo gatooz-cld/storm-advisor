@@ -104,13 +104,22 @@ namespace StormAdvisor
                     {
                         int old;
                         bool has = bestGrade.TryGetValue(r.Good, out old);
-                        if ((!has || old < r.Grade) && r.Slots.All(s => s.Any(Available))) { bestGrade[r.Good] = r.Grade; changed = true; }
+                        if ((!has || old < r.Grade) && Reach(b, r.Good) && r.Slots.All(s => s.Any(Available))) { bestGrade[r.Good] = r.Grade; changed = true; }
                     }
             }
         }
 
+        static string NodeKind(BuildingInfo b) { return b.Kind == "FishingHut" ? "Lake" : b.Kind == "GathererHut" ? "Deposit" : b.Kind == "Mine" ? "Ore" : null; }
+        /// <summary>Un camp, une hutte ou une mine ne produit que ce que la carte découverte contient (si elle est lue).</summary>
+        bool Reach(BuildingInfo b, string good)
+        {
+            string k = NodeKind(b); int[] v;
+            if (b.Kind == "Farm" && c.MapKnown.Contains("Grass") && c.FertileSoil == 0) return false;
+            if (k == null || !c.MapKnown.Contains(k)) return true;
+            return c.Nodes.TryGetValue(good, out v) && v[0] + (b.Name.StartsWith("Primitive") ? 0 : v[1]) > 0;
+        }
         bool Available(string g) { return g.StartsWith(Water) || bestGrade.ContainsKey(g); }
-        public bool CanProduce(string g) { int s; return bestGrade.TryGetValue(g, out s) && (s > 0 || c.Owned().Any(b => b.Recipes.Any(r => r.Good == g))); }
+        public bool CanProduce(string g) { int s; return bestGrade.TryGetValue(g, out s) && (s > 0 || c.Owned().Any(b => b.Recipes.Any(r => r.Good == g) && Reach(b, g))); }
         float Share(string race) { float s; return share.TryGetValue(race, out s) ? s : 0; }
         string L(string n) { return c.Label(n) ?? n; }
         static string RaceL(string r) { RaceInfo i; return Db.Races.TryGetValue(r, out i) ? i.Label : r; }
@@ -329,7 +338,7 @@ namespace StormAdvisor
                 if (c.FertileSoil < 8) r.Add(-20 * soft, c.FertileSoil == 0 ? "aucune terre fertile découverte" : "très peu de terre fertile (" + c.FertileSoil + " cases)");
                 else r.Add(Math.Min(9, c.FertileSoil / 5f), c.FertileSoil + " cases de terre fertile");
             }
-            string kind = b.Kind == "FishingHut" ? "Lake" : b.Kind == "GathererHut" ? "Deposit" : b.Kind == "Mine" ? "Ore" : null;
+            string kind = NodeKind(b);
             if (kind == null || !c.MapKnown.Contains(kind)) return;
             bool small = b.Name.StartsWith("Primitive");
             int n = 0; string best = null; int bn = 0;
@@ -436,9 +445,13 @@ namespace StormAdvisor
             if (has("Relic|Ruins|Caches|Chest|Archaeology|Rep from Events")) { bool tools = c.Stock("[Tools] Simple Tools") >= 8; r.Add(tools ? 4 : -4, tools ? "tu as des outils pour les événements" : "événements : il faudra des outils"); }
             if (has("Farmfield|Farm Life|Focus on Farming") && KnowsBuildings) { bool f = FarmB.Any(c.Owns); r.Add(f ? 5 : -16, f ? "tu as des fermes" : "tu n'as pas de ferme"); }
             if (has(@"Houses|Homes|Shelters|Paths|Roads|Cut Trees|Camps\b")) r.Add(5, "construction simple");
-            if (has("Sacrific")) r.Add(FuelStock() > 80 ? 3 : -6, FuelStock() > 80 ? "assez de combustible à sacrifier" : "sacrifices : peu de combustible");
+            if (has("Trader Assault")) r.Add(-14, "attaquer un marchand : lourdes conséquences");
+            if (has("Villagers Death|Starving")) r.Add(-16, "demande des morts ou une famine");
+            if (has("Hostility For Time") && c.Hostility.HasValue) r.Add(c.Hostility >= 3 ? 4 : -8, "demande une hostilité haute");
+            if (has("Hostility Below") && c.Hostility.HasValue) r.Add(c.Hostility <= 1 ? 7 : -8, c.Hostility <= 1 ? "ton hostilité est basse" : "ton hostilité est trop haute");
+            if (has("Sacrific|Sacrafic")) r.Add(FuelStock() > 80 ? 3 : -6, FuelStock() > 80 ? "assez de combustible à sacrifier" : "sacrifices : peu de combustible");
             if (has("Majority|Population|Relatives|Influx")) r.Add(-4, "dépend des prochains arrivants");
-            if (has("Resolve|Happy") && c.Races.Count > 0 && KnowsBuildings)
+            if (has("Resolve(?!d)|Happy") && c.Races.Count > 0 && KnowsBuildings)
             {
                 var who = c.Races.Keys.Where(x => Db.Races.ContainsKey(x) && has(Db.Races[x].Species.Substring(0, 3) + @"[a-z]*")).ToList();
                 if (goal != null) who.AddRange(goal.Races.Keys.Where(x => c.Races.ContainsKey(x)));
