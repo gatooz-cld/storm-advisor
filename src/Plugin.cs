@@ -15,10 +15,13 @@ namespace StormAdvisor
     [BepInPlugin("gatooz.stormadvisor", "Storm Advisor", Version)]
     public class Plugin : BaseUnityPlugin
     {
-        public const string Version = "0.4.1";
+        public const string Version = "0.4.2";
 
         class Slot { public object Option; public RectTransform Rect; public Rating Rating; }
-        class Root { public Component Comp; public Kind? Kind; }
+        class Root { public Component Comp; public Kind? Kind; public bool Shown; public float ShownAt, NextLook; }
+        int typeCursor; Root current;
+        readonly System.Diagnostics.Stopwatch watch = new System.Diagnostics.Stopwatch();
+        int ticks; double totalMs, maxMs, choiceMs; int choiceTicks; float measuredSince;
 
         readonly GameReader game = new GameReader();
         List<Type> rootTypes;
@@ -26,7 +29,7 @@ namespace StormAdvisor
         List<Slot> slots = new List<Slot>();
         List<Box> texts = new List<Box>();
         Scorer scorer; string signature = "";
-        float nextRoots, nextScan, nextContext, errorUntil;
+        float nextOverrides, nextRoots, nextScan, nextContext, errorUntil;
         Kind kind; bool active; string message;
         float messageUntil;
 
@@ -37,6 +40,7 @@ namespace StormAdvisor
 
         void Awake()
         {
+            useGUILayout = false;   // pas de mise en page IMGUI à chaque image
             gameObject.hideFlags = HideFlags.HideAndDontSave;   // sinon le jeu détruit l'objet au démarrage
             showLetters = Config.Bind("Affichage", "Actif", true, "Afficher les notes.");
             showDetails = Config.Bind("Affichage", "Details", false, "Afficher les raisons de chaque note dans le panneau en haut à gauche.");
@@ -90,9 +94,19 @@ namespace StormAdvisor
             if (Down(keyDiag.Value)) Diagnostic();
 
             float now = Time.unscaledTime;
-            if (now < nextScan || now < errorUntil) return;
-            nextScan = now + 0.3f;
-            try { Tick(now); }
+            if (now < errorUntil) return;
+            if (active && (current == null || !Visible(current.Comp))) { active = false; nextScan = 0; }   // fenêtre fermée : les lettres partent aussitôt
+            if (now < nextScan) return;
+            if (ticks == 0) measuredSince = now;
+            watch.Reset(); watch.Start();
+            try
+            {
+                Tick(now);
+                double ms = watch.Elapsed.TotalMilliseconds;
+                ticks++; totalMs += ms; maxMs = Math.Max(maxMs, ms); if (active) { choiceTicks++; choiceMs += ms; }
+                // Au plus 2 % du temps du jeu : un passage lent espace les suivants.
+                nextScan = now + Mathf.Clamp((float)ms / 1000 * 50, active ? 0.5f : 0.3f, 3);
+            }
             catch (Exception e)
             {
                 // Une erreur ne doit jamais gêner le jeu : on se tait 10 s.
@@ -114,7 +128,7 @@ namespace StormAdvisor
             return null;
         }
 
-        void RefreshRoots()
+        void RefreshRoots(float now)
         {
             if (rootTypes == null)
             {
@@ -125,10 +139,20 @@ namespace StormAdvisor
                 Logger.LogInfo("Fenêtres suivies : " + string.Join(", ", rootTypes.Select(t => t.Name + "=" + KindOf(t.Name)).ToArray()));
             }
             roots.RemoveAll(r => r.Comp == null);
-            foreach (var t in rootTypes)
+            // Fouiller les objets du jeu coûte cher : seulement les fenêtres pas encore trouvées, une par passage
+            // (cinq au début de la partie), jamais toutes d'un coup.
+            if (rootTypes.Count == 0) return;
+            bool first = typeCursor < rootTypes.Count;
+            for (int n = first ? 5 : 1, tries = 0; n > 0 && tries < rootTypes.Count; tries++)
+            {
+                var t = rootTypes[typeCursor++ % rootTypes.Count];
+                if (roots.Any(r => r.Comp.GetType() == t)) continue;
+                n--;
                 foreach (Component c in Resources.FindObjectsOfTypeAll(t))
                     if (c != null && c.gameObject.scene.IsValid() && !roots.Any(r => ReferenceEquals(r.Comp, c)))
                         roots.Add(new Root { Comp = c, Kind = KindOf(t.Name) });
+            }
+            nextRoots = now + (typeCursor < rootTypes.Count ? 0 : 1);
         }
 
         static bool Visible(Component c)
@@ -152,25 +176,30 @@ namespace StormAdvisor
 
         void Tick(float now)
         {
-            if (!showLetters.Value || !game.InGame) { active = false; slots.Clear(); if (!game.InGame) { roots.Clear(); signature = ""; } return; }
-            if (now >= nextRoots) { nextRoots = now + 3; RefreshRoots(); LoadOverrides(); }
+            if (!showLetters.Value || !game.InGame) { active = false; slots.Clear(); if (!game.InGame) { roots.Clear(); typeCursor = 0; nextRoots = 0; signature = ""; } return; }
+            if (now >= nextRoots) RefreshRoots(now);
+            if (now >= nextOverrides) { nextOverrides = now + 5; LoadOverrides(); }
 
             List<Slot> found = null; Root from = null;
             foreach (var r in roots)
             {
-                if (!Visible(r.Comp) || (r.Kind == Kind.Order && !InPopup(r.Comp))) continue;
+                if (!Visible(r.Comp)) { r.Shown = false; continue; }
+                if (!r.Shown) { r.Shown = true; r.ShownAt = now; r.NextLook = 0; }
+                if (now < r.NextLook || (r.Kind == Kind.Order && !InPopup(r.Comp))) continue;
                 var s = FindSlots(r.Comp, r.Kind.Value);
+                // Un panneau permanent sans choix n'est revu que toutes les 2 s ; une fenêtre qui vient de s'ouvrir, à chaque passage.
+                if (s.Count == 0 && now > r.ShownAt + 3) r.NextLook = now + 2;
                 if (s.Count > 0 && (found == null || s.Count(x => x.Rect != null) > found.Count(x => x.Rect != null))) { found = s; from = r; }
             }
             if (found == null) { active = false; slots.Clear(); signature = ""; return; }
 
-            kind = from.Kind.Value;
+            kind = from.Kind.Value; current = from;
             var sig = kind + "|" + string.Join("|", found.Select(x => (x.Option as string ?? Refl.NameOf(x.Option) ?? "") + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(x.Option)).ToArray());
             if (sig != signature || now >= nextContext)
             {
                 if (sig != signature) game.ClearLabels();
                 scorer = new Scorer(game.ReadContext());
-                nextContext = now + 3; signature = sig;
+                nextContext = now + 10; signature = sig;
             }
             foreach (var s in found) s.Rating = game.Rate(s.Option, kind, scorer);
             slots = found.Where(s => s.Rating != null).ToList();
@@ -242,6 +271,7 @@ namespace StormAdvisor
             if (hits.Count > 0 && hits.Count <= 10)
                 return hits.Select(h => new Slot { Option = h.Key, Rect = CardOf(h.Value, root.transform, hits.Select(x => x.Value).Where(x => x != h.Value).ToList()) }).ToList();
 
+            if (!showDetails.Value && !topLeftOnly.Value) return new List<Slot>();   // sans panneau, des notes sans carte ne servent à rien
             // 3) Sinon la liste vient du service, et la note va dans le panneau.
             if (k == Kind.Cornerstone && corner != null) return corner.Select(n => new Slot { Option = n }).ToList();
             if (k == Kind.Newcomers) return game.NewcomerGroups().Select(g => new Slot { Option = g }).ToList();
@@ -341,7 +371,7 @@ namespace StormAdvisor
 
         void OnGUI()
         {
-            if (Event.current.type != EventType.Repaint) return;
+            if (Event.current.type != EventType.Repaint || (!active && (message == null || Time.unscaledTime >= messageUntil))) return;
             float k = Screen.height / 1080f * size.Value;
             Styles();
             if (message != null && Time.unscaledTime < messageUntil)
@@ -392,6 +422,9 @@ namespace StormAdvisor
             var sb = new StringBuilder();
             Action<string, Action> part = (t, a) => { sb.AppendLine().AppendLine("## " + t); try { a(); } catch (Exception e) { sb.AppendLine("ERREUR " + e); } };
             sb.AppendLine("Storm Advisor " + Version + " — jeu " + Application.version + " — Unity " + Application.unityVersion + " — " + Screen.width + "x" + Screen.height);
+            part("Temps pris par le mod", () => sb.AppendLine(string.Format("{0} passages, moyenne {1:0.00} ms, maximum {2:0.00} ms ; pendant un choix : {3} passages, moyenne {4:0.00} ms ; {5:0.000} % du temps ; {6:0} images/s",
+                ticks, totalMs / Math.Max(1, ticks), maxMs, choiceTicks, choiceMs / Math.Max(1, choiceTicks), totalMs / 10 / Math.Max(1, Time.unscaledTime - measuredSince), 1 / Mathf.Max(0.0001f, Time.smoothDeltaTime))));
+            part("Fenêtres suivies", () => { foreach (var r in roots) sb.AppendLine(r.Comp.GetType().Name + "=" + r.Kind + " visible=" + r.Shown); });
             part("Partie", () => { sb.AppendLine("InGame=" + game.InGame); game.ReadContext(); foreach (var n in game.Notes) sb.AppendLine(n); });
             part("Réglages", () => sb.AppendLine(string.Format("effets {0}, bâtiments {1}, produits {2}, ordres {3}, espèces {4}", game.Effects.Count, game.Buildings.Count, game.Goods.Count, game.Orders.Count, game.Races.Count)));
             part("Piliers proposés", () => { var c = game.CornerstoneOptions(); sb.AppendLine(c == null ? "NON LUS" : string.Join(", ", c.ToArray())); });

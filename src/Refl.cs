@@ -15,6 +15,9 @@ namespace StormAdvisor
         static readonly Dictionary<Type, FieldInfo[]> fields = new Dictionary<Type, FieldInfo[]>();
         static readonly Dictionary<KeyValuePair<Type, string>, MemberInfo> members = new Dictionary<KeyValuePair<Type, string>, MemberInfo>();
         static readonly Dictionary<string, Type> types = new Dictionary<string, Type>();
+        static readonly Dictionary<KeyValuePair<Type, string>, MemberInfo> statics = new Dictionary<KeyValuePair<Type, string>, MemberInfo>();
+        static readonly Dictionary<KeyValuePair<Type, string>, MethodInfo[]> methods = new Dictionary<KeyValuePair<Type, string>, MethodInfo[]>();
+        static readonly Dictionary<KeyValuePair<Type, string>, bool> kinds = new Dictionary<KeyValuePair<Type, string>, bool>();
         static Type[] gameTypes;
 
         public static Type[] GameTypes
@@ -39,12 +42,18 @@ namespace StormAdvisor
             Type t;
             if (types.TryGetValue(simple, out t)) return t;
             t = GameTypes.FirstOrDefault(x => x.Name == simple);
-            if (t != null) types[simple] = t;
+            if (t != null || gameTypes != null) types[simple] = t;   // un type absent est retenu aussi, sinon on reparcourt tout à chaque appel
             return t;
         }
 
         static bool IsEngine(Type t) { return t == null || t == typeof(object) || (t.Namespace != null && (t.Namespace.StartsWith("UnityEngine") || t.Namespace.StartsWith("Sirenix"))); }
-        public static bool IsGame(Type t) { return t != null && t.Namespace != null && t.Namespace.StartsWith("Eremite", StringComparison.Ordinal); }
+        static readonly Dictionary<Type, bool> isGame = new Dictionary<Type, bool>();
+        public static bool IsGame(Type t)
+        {
+            bool r; if (t == null) return false;
+            if (!isGame.TryGetValue(t, out r)) isGame[t] = r = t.Namespace != null && t.Namespace.StartsWith("Eremite", StringComparison.Ordinal);
+            return r;
+        }
 
         /// <summary>Tous les champs d'instance, y compris hérités, sans ceux du moteur.</summary>
         public static FieldInfo[] Fields(Type t)
@@ -83,25 +92,31 @@ namespace StormAdvisor
 
         public static object GetStatic(Type t, string name)
         {
-            for (var x = t; x != null && x != typeof(object); x = x.BaseType)
+            var k = new KeyValuePair<Type, string>(t, name); MemberInfo m;
+            if (!statics.TryGetValue(k, out m))
             {
-                MemberInfo m = (MemberInfo)x.GetProperty(name, Stat) ?? x.GetField(name, Stat);
-                if (m != null) return Read(m, null);
+                for (var x = t; x != null && x != typeof(object) && m == null; x = x.BaseType) m = (MemberInfo)x.GetProperty(name, Stat) ?? x.GetField(name, Stat);
+                statics[k] = m;
             }
-            return null;
+            return m == null ? null : Read(m, null);
         }
 
         public static object Call(object o, string method, params object[] args)
         {
             if (o == null) return null;
-            for (var x = o.GetType(); x != null; x = x.BaseType)
-                foreach (var m in x.GetMethods(Inst))
-                {
-                    if (m.Name != method || m.IsGenericMethod) continue;
-                    var ps = m.GetParameters();
-                    if (ps.Length != args.Length || ps.Where((p, i) => args[i] == null || !p.ParameterType.IsInstanceOfType(args[i])).Any()) continue;
-                    try { return m.Invoke(o, args); } catch { return null; }
-                }
+            var k = new KeyValuePair<Type, string>(o.GetType(), method); MethodInfo[] all;
+            if (!methods.TryGetValue(k, out all))
+            {
+                var l = new List<MethodInfo>();
+                for (var x = o.GetType(); x != null; x = x.BaseType) l.AddRange(x.GetMethods(Inst).Where(m => m.Name == method && !m.IsGenericMethod));
+                methods[k] = all = l.ToArray();
+            }
+            foreach (var m in all)
+            {
+                var ps = m.GetParameters();
+                if (ps.Length != args.Length || ps.Where((p, i) => args[i] == null || !p.ParameterType.IsInstanceOfType(args[i])).Any()) continue;
+                try { return m.Invoke(o, args); } catch { return null; }
+            }
             return null;
         }
 
@@ -117,8 +132,11 @@ namespace StormAdvisor
 
         public static bool IsKind(object o, string baseTypeName)
         {
-            for (var t = o == null ? null : o.GetType(); t != null; t = t.BaseType) if (t.Name == baseTypeName) return true;
-            return false;
+            if (o == null) return false;
+            var k = new KeyValuePair<Type, string>(o.GetType(), baseTypeName); bool r;
+            if (kinds.TryGetValue(k, out r)) return r;
+            for (var t = o.GetType(); t != null && !r; t = t.BaseType) r = t.Name == baseTypeName;
+            return kinds[k] = r;
         }
 
         public static string NameOf(object model) { return model == null ? null : Get(model, "Name", "name") as string; }
