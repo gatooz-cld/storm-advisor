@@ -15,7 +15,7 @@ namespace StormAdvisor
     [BepInPlugin("gatooz.stormadvisor", "Storm Advisor", Version)]
     public class Plugin : BaseUnityPlugin
     {
-        public const string Version = "0.2.0";
+        public const string Version = "0.3.0";
 
         class Slot { public object Option; public RectTransform Rect; public Rating Rating; }
         class Root { public Component Comp; public Kind? Kind; }
@@ -24,7 +24,7 @@ namespace StormAdvisor
         List<Type> rootTypes;
         readonly List<Root> roots = new List<Root>();
         List<Slot> slots = new List<Slot>();
-        List<Box> texts = new List<Box>();
+        List<Box> texts = new List<Box>(), buttons = new List<Box>();
         Scorer scorer; string signature = "";
         float nextRoots, nextScan, nextContext, errorUntil;
         Kind kind; bool active; string message;
@@ -168,8 +168,10 @@ namespace StormAdvisor
             }
             foreach (var s in found) s.Rating = game.Rate(s.Option, kind, scorer);
             slots = found.Where(s => s.Rating != null).ToList();
+            Rating.Compare(slots.Select(s => s.Rating).ToList());
             active = slots.Count > 0;
             texts = active ? TextBoxes(from.Comp) : new List<Box>();
+            buttons = active ? ButtonBoxes(from.Comp) : new List<Box>();
         }
 
         void LoadOverrides()
@@ -270,6 +272,16 @@ namespace StormAdvisor
             return l;
         }
 
+        static List<Box> ButtonBoxes(Component root)
+        {
+            var l = new List<Box>();
+            foreach (var c in root.GetComponentsInChildren<MonoBehaviour>(false))
+            {
+                Box b; if (c != null && Refl.IsKind(c, "Selectable") && ScreenBox(c.transform as RectTransform, out b)) l.Add(b);
+            }
+            return l;
+        }
+
         static float Area(RectTransform r) { return Mathf.Abs(r.rect.width * r.rect.height); }
 
         static readonly Vector3[] corners = new Vector3[4];
@@ -324,6 +336,12 @@ namespace StormAdvisor
             GUI.color = old;
             letter.fontSize = Mathf.RoundToInt(b.W * 0.62f); letter.normal.textColor = Colors[r.Grade];
             GUI.Label(new Rect(b.X, b.Y, b.W, b.H), r.Grade, letter);
+            if (r.Rank == 0) return;
+            // Rang en petit, en bas à droite de la lettre.
+            float s = b.W * 0.42f; var n = new Rect(b.X + b.W - s, b.Y + b.H - s, s, s);
+            GUI.color = best ? Color.white : new Color(.75f, .77f, .82f); GUI.DrawTexture(n, disc); GUI.color = old;
+            letter.fontSize = Mathf.RoundToInt(s * 0.72f); letter.normal.textColor = new Color(.07f, .08f, .11f);
+            GUI.Label(n, r.Rank.ToString(), letter);
         }
 
         void OnGUI()
@@ -344,12 +362,11 @@ namespace StormAdvisor
             {
                 var boxes = new List<KeyValuePair<Slot, Box>>();
                 foreach (var s in slots) { Box b; if (ScreenBox(s.Rect, out b)) boxes.Add(new KeyValuePair<Slot, Box>(s, b)); else needPanel = true; }
-                var cards = boxes.Select(x => x.Value).ToList(); var used = new List<Box>(texts);
-                foreach (var x in boxes)
+                var spots = Layout.Place(boxes.Select(x => x.Value).ToList(), 46 * k, Screen.width, Screen.height, texts, buttons);
+                for (int i = 0; i < spots.Length; i++)
                 {
-                    var p = Layout.Place(x.Value, 46 * k, Screen.width, Screen.height, used, cards);
-                    if (p == null) { needPanel = true; continue; }
-                    used.Add(p.Value); Badge(p.Value, x.Key.Rating, x.Key.Rating.Score >= top);
+                    if (spots[i] == null) { needPanel = true; continue; }
+                    var r = boxes[i].Key.Rating; Badge(spots[i].Value, r, r.Score >= top);
                 }
             }
             if (needPanel) Panel(k, top);
@@ -384,7 +401,14 @@ namespace StormAdvisor
             part("Partie", () => { sb.AppendLine("InGame=" + game.InGame); game.ReadContext(); foreach (var n in game.Notes) sb.AppendLine(n); });
             part("Réglages", () => sb.AppendLine(string.Format("effets {0}, bâtiments {1}, produits {2}, ordres {3}, espèces {4}", game.Effects.Count, game.Buildings.Count, game.Goods.Count, game.Orders.Count, game.Races.Count)));
             part("Piliers proposés", () => { var c = game.CornerstoneOptions(); sb.AppendLine(c == null ? "NON LUS" : string.Join(", ", c.ToArray())); });
-            part("Notes affichées", () => { foreach (var s in slots) sb.AppendLine(kind + " | " + s.Rating.Grade + " " + s.Rating.Score.ToString("0") + " | " + s.Rating.Title + " | " + s.Rating.Reasons(9)); });
+            part("Notes affichées", () => { foreach (var s in slots) sb.AppendLine(kind + " | n°" + s.Rating.Rank + " " + s.Rating.Grade + " " + s.Rating.Score.ToString("0") + " | " + s.Rating.Title + " | " + s.Rating.Reasons(9)); });
+            part("Placement", () =>
+            {
+                Func<Box, string> str = b => string.Format("x={0:0} y={1:0} l={2:0} h={3:0}", b.X, b.Y, b.W, b.H);
+                foreach (var s in slots) { Box b; sb.AppendLine("carte " + (s.Rect == null ? "NON TROUVÉE" : s.Rect.name + " " + (ScreenBox(s.Rect, out b) ? str(b) : "hors écran"))); }
+                foreach (var b in texts) sb.AppendLine("texte " + str(b));
+                foreach (var b in buttons) sb.AppendLine("bouton " + str(b));
+            });
             part("Fenêtres ouvertes", () =>
             {
                 foreach (var t in Refl.GameTypes.Where(t => typeof(MonoBehaviour).IsAssignableFrom(t) && !t.IsAbstract && !t.ContainsGenericParameters && Regex.IsMatch(t.Name, "Popup$|Panel$")))

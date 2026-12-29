@@ -7,7 +7,7 @@ Mod pour **Against the Storm** (PC). Pendant la partie, il note de **S** (le mei
 - les **plans de bâtiments** ;
 - les groupes de **nouveaux venus**.
 
-La lettre se place sous chaque choix, sans couvrir de texte. S'il n'y a pas de place, la note va dans un panneau en haut à gauche. Le meilleur choix a un contour blanc. Le mod affiche seulement : il ne clique jamais et ne change rien à ta partie.
+La lettre se place sous chaque choix, sans couvrir de texte ni de bouton. S'il n'y a pas de place, la note va dans un panneau en haut à gauche. Le petit chiffre est le rang parmi les choix proposés (1 = le meilleur), et le meilleur a un contour blanc. Les écarts entre choix proposés ensemble sont accentués pour mieux les départager. Le mod affiche seulement : il ne clique jamais et ne change rien à ta partie.
 
 ## Installation
 

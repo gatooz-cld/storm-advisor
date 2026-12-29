@@ -28,6 +28,9 @@ namespace StormAdvisor
         public float Score;
         public List<KeyValuePair<float, string>> Why = new List<KeyValuePair<float, string>>();
         public string Title;
+        /// <summary>Place parmi les choix proposés ensemble (1 = meilleur, ex æquo possibles), 0 = seul.</summary>
+        public int Rank;
+        public bool Personal;
         public Rating(float s) { Score = s; }
         public Rating Add(float d, string why) { Score += d; if (why != null) Why.Add(new KeyValuePair<float, string>(d, why)); return this; }
         public string Grade { get { return ToGrade(Score); } }
@@ -35,6 +38,18 @@ namespace StormAdvisor
         public string Reasons(int max)
         {
             return string.Join(" · ", Why.OrderByDescending(w => Math.Abs(w.Key)).Take(max).Select(w => (w.Key >= 0 ? "+ " : "– ") + w.Value).ToArray());
+        }
+        /// <summary>
+        /// Départage des choix proposés ensemble : l'écart de chacun avec la médiane est doublé (15 points de plus au maximum),
+        /// puis chacun reçoit son rang. L'ordre ne change pas, et les notes imposées par le joueur restent telles quelles.
+        /// </summary>
+        public static void Compare(IList<Rating> all)
+        {
+            if (all.Count < 2) return;
+            var o = all.Select(r => r.Score).OrderBy(x => x).ToList();
+            float mid = (o[(o.Count - 1) / 2] + o[o.Count / 2]) / 2;
+            foreach (var r in all.Where(r => !r.Personal)) { r.Score += Math.Max(-15, Math.Min(15, r.Score - mid)); r.Clamp(); }
+            foreach (var r in all) r.Rank = 1 + all.Count(x => x.Score > r.Score + 0.5f);
         }
         public Rating Clamp() { Score = Math.Max(0, Math.Min(100, Score)); return this; }
     }
@@ -143,7 +158,7 @@ namespace StormAdvisor
         static bool Overridden(string name, string english, out Rating r)
         {
             int o; r = null;
-            if ((name != null && Db.Overrides.TryGetValue(name, out o)) || (english != null && Db.Overrides.TryGetValue(english, out o))) { r = new Rating(o).Add(0, "note perso"); return true; }
+            if ((name != null && Db.Overrides.TryGetValue(name, out o)) || (english != null && Db.Overrides.TryGetValue(english, out o))) { r = new Rating(o) { Personal = true }.Add(0, "note perso"); return true; }
             return false;
         }
 

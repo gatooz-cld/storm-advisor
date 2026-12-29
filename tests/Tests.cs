@@ -57,11 +57,22 @@ static class T
         // Répartition des piliers dans cette partie
         Console.WriteLine("  PILIERS " + string.Join(" ", Db.Effects.Values.GroupBy(e => e.English).Select(g => s.Effect(g.First().Name, null, null).Grade).GroupBy(g => g).OrderBy(g => "SABCDE".IndexOf(g.Key)).Select(g => g.Key + "=" + g.Count())));
         // Placement
-        var card = new Box(400, 200, 300, 500); var none = new List<Box>();
-        var p = Layout.Place(card, 46, 1920, 1080, none, none).Value; Ok(p.Y >= 700, "sous la carte");
-        p = Layout.Place(card, 46, 1920, 1080, new List<Box> { new Box(400, 700, 300, 40) }, none).Value; Ok(p.Y > 700 && !p.Hits(new Box(400, 700, 300, 40)), "évite un texte sous la carte");
-        p = Layout.Place(new Box(400, 500, 300, 575), 46, 1920, 1080, none, none).Value; Ok(p.Y < 500, "carte en bas d'écran : au-dessus");
-        Ok(Layout.Place(new Box(0, 0, 1920, 1080), 46, 1920, 1080, new List<Box> { new Box(0, 0, 1920, 1080) }, none) == null, "pas de place : panneau");
+        var none = new Box[0]; Box?[] L4(Box[] cs, Box[] tx, Box[] bt) => Layout.Place(cs, 46, 1920, 1080, tx, bt);
+        // Fenêtre « Bonus de réputation » mesurée sur une vraie capture 1920x1080 : 4 cartes, bouton « Nouv. donne » dessous.
+        var four = new[] { new Box(465, 566, 234, 308), new Box(717, 566, 234, 308), new Box(969, 566, 234, 308), new Box(1221, 566, 234, 308) };
+        var reroll = new[] { new Box(832, 890, 220, 36), new Box(1054, 886, 46, 44) }; var pick = four.Select(c => new Box(c.X + 10, 824, 214, 34)).ToArray();
+        var ps = L4(four, new[] { new Box(886, 900, 112, 20), new Box(1090, 916, 14, 18) }, reroll.Concat(pick).ToArray());
+        Ok(ps.All(x => x != null) && ps.Select(x => x.Value.Y).Distinct().Count() == 1, "4 plans : lettres alignées");
+        Ok(ps.All(x => x.Value.Y >= 874) && !ps.Any(x => reroll.Any(b => b.Hits(x.Value))), "sous les cartes, sans toucher le bouton");
+        Ok(Enumerable.Range(0, 4).All(i => ps[i].Value.X >= four[i].X && ps[i].Value.X + 46 <= four[i].X + 234), "chaque lettre sous sa carte");
+        Ok(L4(new[] { new Box(400, 500, 300, 575) }, none, none)[0] == null, "carte en bas d'écran : panneau");
+        Ok(L4(four, new[] { new Box(960, 870, 260, 200) }, none).All(x => x == null), "une carte bloquée : rangée entière dans le panneau");
+        var grid = L4(new[] { new Box(100, 100, 200, 200), new Box(100, 400, 200, 200) }, none, none); Ok(grid[0].Value.Y < 400 && grid[1].Value.Y > 600, "deux rangées");
+        // Départage
+        var cmp = new[] { 54f, 48, 44, 41 }.Select(x => new Rating(x)).ToList(); Rating.Compare(cmp);
+        Ok(string.Concat(cmp.Select(x => x.Grade)) == "BCCD" && string.Concat(cmp.Select(x => x.Rank)) == "1234", "départage : " + string.Concat(cmp.Select(x => x.Grade + x.Rank)));
+        var same = new[] { new Rating(50), new Rating(50) }; Rating.Compare(same); Ok(same.All(x => x.Score == 50 && x.Rank == 1), "ex æquo");
+        var own = new[] { new Rating(92) { Personal = true }, new Rating(40), new Rating(50) }; Rating.Compare(own); Ok(own[0].Score == 92, "note perso intacte");
         // Mise à jour
         var data = new byte[] { 77, 90, 1, 2 }; var sha = Updater.Sha(data); string v, h;
         Ok(Updater.IsNewer("0.10.0 " + sha + "\n", "0.9.0", out v, out h) && v == "0.10.0" && h == sha, "0.10.0 > 0.9.0");
