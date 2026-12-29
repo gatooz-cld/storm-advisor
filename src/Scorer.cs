@@ -22,6 +22,8 @@ namespace StormAdvisor
         public Dictionary<string, int[]> Nodes = new Dictionary<string, int[]>();
         public HashSet<string> MapKnown = new HashSet<string>();
         public int FertileSoil;
+        /// <summary>Fertilité annoncée de la carte : 0 aucune, 1 faible, 2 moyenne, 3 élevée ; null si illisible.</summary>
+        public int? SoilLevel;
         static float Ramp(float x, float from, float to) { return Math.Max(0, Math.Min(1, (x - from) / (to - from))); }
         /// <summary>0 = loin de la victoire, 1 = tout près (réputation).</summary>
         public float Late { get { return Reputation.HasValue ? Ramp(Reputation.Value / Math.Max(1, ReputationGoal ?? 18), 0.5f, 0.85f) : 0; } }
@@ -236,6 +238,7 @@ namespace StormAdvisor
                         break;
                     case "farm":
                         if (KnowsBuildings) { if (FarmB.Any(c.Owns)) r.Add(10, "tu as des fermes"); else r.Add(-25, "tu n'as pas de ferme"); }
+                        if (c.SoilLevel <= 1) r.Add(c.SoilLevel == 0 ? -10 : -5, "carte peu fertile"); else if (c.SoilLevel >= 3) r.Add(5, "carte très fertile");
                         break;
                     case "camp":
                         if (KnowsBuildings) { int n = c.Built.Where(b => b.Key.EndsWith("Camp") && b.Key.IndexOf("Woodcutter", StringComparison.Ordinal) < 0).Sum(b => b.Value); if (n >= 2) r.Add(7, n + " camps de récolte"); else if (n == 0) r.Add(-14, "aucun camp de récolte"); }
@@ -340,15 +343,26 @@ namespace StormAdvisor
         void Map(BuildingInfo b, Rating r, bool farm, bool camp)
         {
             float soft = c.Year <= 1 ? 0.6f : 1;   // en début de partie, presque tout reste à découvrir
+            // La fertilité annoncée de la carte passe avant ce qui est déjà découvert.
+            if (farm && c.SoilLevel.HasValue)
+            {
+                if (c.SoilLevel == 0) r.Add(-18, "carte sans terre fertile naturelle");
+                else if (c.SoilLevel == 1) r.Add(-9, "carte peu fertile");
+                else if (c.SoilLevel == 2) r.Add(4, "carte moyennement fertile");
+                else r.Add(9, "carte très fertile");
+            }
             if (farm && b.Kind == "Farm" && c.MapKnown.Contains("Grass"))
             {
                 // Toute terre fertile accepte toutes les cultures, mais sa quantité compte : peu de cases, peu de récolte.
                 // Les fermes déjà bâties se partagent la même terre.
                 int farms = FarmB.Count(x => c.Built.ContainsKey(x) && c.Built[x] > 0 && Db.Buildings.ContainsKey(x) && Db.Buildings[x].Kind == "Farm");
-                float share = c.FertileSoil / (float)(farms + 1), v = Math.Min(9, -16 + share * 0.625f);   // 0 case : -16 ; environ 26 : neutre ; 40 et plus : +9
+                float share = c.FertileSoil / (float)(farms + 1), v;
+                if (!c.SoilLevel.HasValue) v = Math.Min(9, -16 + share * 0.625f);          // fertilité inconnue : la découverte décide seule
+                else if (c.SoilLevel >= 2) v = Math.Min(8, (c.SoilLevel >= 3 ? -2 : -4) + share * 0.3f);   // il en reste sûrement à découvrir
+                else v = Math.Min(c.SoilLevel == 1 ? 9 : 20, -6 + share * (c.SoilLevel == 1 ? 0.4f : 0.625f));
                 string cells = c.FertileSoil + (c.FertileSoil > 1 ? " cases" : " case") + (farms > 0 ? " à partager avec " + farms + (farms > 1 ? " fermes" : " ferme") : "");
-                if (v < 0) r.Add(v * soft, c.FertileSoil == 0 ? "pas encore de terre fertile découverte" : "peu de terre fertile (" + cells + ")");
-                else r.Add(v, "terre fertile suffisante (" + cells + ")");
+                if (v < 0) r.Add(v * soft, c.FertileSoil == 0 ? "pas encore de terre fertile découverte" : "encore peu de terre fertile découverte (" + cells + ")");
+                else r.Add(v, "terre fertile découverte (" + cells + ")");
             }
             string kind = NodeKind(b);
             if (kind == null || !c.MapKnown.Contains(kind)) return;

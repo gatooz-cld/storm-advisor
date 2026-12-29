@@ -37,7 +37,7 @@ Tu n'es pas d'accord avec une note ? Ajoute une ligne `Nom = S` dans `BepInEx\co
 
 ## Ce que le mod regarde dans ta partie
 
-Espèces et besoins, stocks, bâtiments et plans, année, hostilité, impatience, réputation (proche de la victoire, il favorise ce qui rapporte tout de suite), objectifs des quêtes, places de logement, gisements et terre fertile. Les clairières non découvertes sont ignorées : le mod ne révèle jamais leur contenu. Une information illisible ne change pas la note.
+Espèces et besoins, stocks, bâtiments et plans, année, hostilité, impatience, réputation (proche de la victoire, il favorise ce qui rapporte tout de suite), objectifs des quêtes, places de logement, gisements, fertilité annoncée de la carte et terre fertile découverte. Les clairières non découvertes sont ignorées : le mod ne révèle jamais leur contenu. Une information illisible ne change pas la note.
 
 ## Comment les notes sont calculées
 

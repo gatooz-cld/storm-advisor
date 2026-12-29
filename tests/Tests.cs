@@ -109,6 +109,15 @@ static class T
         Ok(Bd("SmallFarm", x => { x.MapKnown.Add("Grass"); x.FertileSoil = 40; }) > Bd("SmallFarm", x => x.MapKnown.Add("Grass")) + 8, "ferme : terre fertile");
         Ok(new[] { ("SmallFarm", "[Food Raw] Vegetables"), ("SmallFarm", "[Food Raw] Grain"), ("Homestead", "[Food Raw] Mushrooms"), ("Plantation", "[Mat Raw] Plant Fibre") }.All(q => new Scorer(City(x => { x.Built[q.Item1] = 1; x.MapKnown.UnionWith(new[] { "Deposit", "Grass" }); x.FertileSoil = 5; })).CanProduce(q.Item2)), "une ferme produit toutes ses cultures, sans gisement");
         Action<Ctx> soil = x => { x.MapKnown.Add("Grass"); x.FertileSoil = 5; }; float Fm(int n, int built = 0) => Bd("SmallFarm", x => { x.MapKnown.Add("Grass"); x.FertileSoil = n; if (built > 0) x.Built["Plantation"] = built; });
+        int? Soil(string n0, string k, string mod = null) { GameMB.Bio.CurrentBiome = new BiomeModel { name = n0, soilGrade = new SoilText { key = k } }; GameMB.Sta.Conditions.modifiers.Clear(); if (mod != null) GameMB.Sta.Conditions.modifiers.Add(mod); return gr.ReadContext().SoilLevel; }
+        Ok(gr.ReadContext().SoilLevel == null, "carte illisible : fertilité inconnue");
+        Ok(Soil("Royal Woodlands", "Biome_SoilGrade_Medium") == 2 && Soil("The Marshlands", "Biome_SoilGrade_Small") == 1 && Soil("Nouvelle", "Biome_SoilGrade_Small") == 1, "fertilité lue dans le texte du jeu");
+        Ok(Soil("Cave", "") == 1 && Soil("Poro Biome", "") == 0 && Soil("Nouvelle", "") == null, "fertilité par carte connue");
+        Ok(Soil("Royal Woodlands", "Biome_SoilGrade_Medium", "ModifierEffect_NoGrass") == 0 && Soil("Royal Woodlands", "Biome_SoilGrade_Medium", "ModifierEffect_AdditionalGrass") == 3, "modificateurs de région"); GameMB.Bio.CurrentBiome = null; GameMB.Sta.Conditions.modifiers.Clear();
+        float Fl(int lvl, int n) => Bd("SmallFarm", x => { x.SoilLevel = lvl; x.MapKnown.Add("Grass"); x.FertileSoil = n; });
+        foreach (var l0 in new[] { 3, 2, 1, 0 }) Console.WriteLine("  FERTILITE " + l0 + " : " + string.Join(" · ", new[] { 0, 10, 20, 40 }.Select(n => n + " cases " + Fl(l0, n).ToString("0"))));
+        Ok(Fl(3, 0) > Fl(2, 0) + 4 && Fl(2, 0) > Fl(1, 0) + 10 && Fl(1, 0) > Fl(0, 0) + 5, "rien découvert : la fertilité annoncée décide");
+        Ok(Fl(3, 0) > Fl(1, 20) && Fl(2, 0) > Fl(1, 10), "fertile non découvert > peu fertile découvert"); Ok(new[] { 0, 1, 2, 3 }.All(l0 => Fl(l0, 40) > Fl(l0, 10) && Fl(l0, 10) > Fl(l0, 0)), "à fertilité égale, la découverte compte encore");
         Console.WriteLine("  FERME " + string.Join(" · ", new[] { 0, 5, 10, 20, 30, 40, 80 }.Select(n => n + " cases " + Fm(n).ToString("0"))));
         Ok(Fm(0) < Fm(5) && Fm(5) < Fm(15) && Fm(15) < Fm(30) && Fm(30) < Fm(40) && Fm(40) == Fm(80), "plus il y a de terre fertile, mieux la ferme est notée");
         Ok(Fm(5) < Bd("SmallFarm") && Bd("SmallFarm") < Fm(40), "terre non lue : note neutre"); Ok(Fm(30, 1) < Fm(30), "terre partagée avec une ferme déjà bâtie");

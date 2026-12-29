@@ -117,6 +117,7 @@ namespace StormAdvisor
             if (!(c.ReputationGoal >= 5)) c.ReputationGoal = null; if (!(c.ImpatienceMax >= 5)) c.ImpatienceMax = null;
             Notes.Add(string.Format("Réputation {0}/{1}, impatience max {2}", c.Reputation.HasValue ? c.Reputation.ToString() : "?", c.ReputationGoal.HasValue ? c.ReputationGoal.ToString() : "? (18 supposé)", c.ImpatienceMax.HasValue ? c.ImpatienceMax.ToString() : "? (14 supposé)"));
             ReadHomes(c, list); Notes.Add("Places de logement : " + (c.Homes.HasValue ? c.Homes.ToString() : "NON LUES"));
+            try { ReadBiome(c, state); } catch (Exception e) { c.SoilLevel = null; Notes.Add("Fertilité : erreur " + e.Message); }
             try { ReadMap(c, state); } catch (Exception e) { c.MapKnown.Clear(); c.Nodes.Clear(); Notes.Add("Carte : erreur " + e.Message); }
             Notes.Add("Carte découverte : " + (c.MapKnown.Count == 0 ? "NON LUE" : string.Join("+", c.MapKnown.ToArray()) + " ; terre fertile " + c.FertileSoil + " ; " + string.Join(", ", c.Nodes.Select(x => x.Key + " " + x.Value[0] + " petits " + x.Value[1] + " grands").ToArray())));
             Notes.Add(string.Format("Année {0}, hostilité {1}, impatience {2}", c.Year.HasValue ? c.Year.ToString() : "?", c.Hostility.HasValue ? c.Hostility.ToString() : "?", c.Impatience.HasValue ? c.Impatience.ToString() : "?"));
@@ -205,6 +206,46 @@ namespace StormAdvisor
             }
             if (!c.MapKnown.Contains("Grass")) ReadGrass(c, state, hidden);
         }
+        // Secours si le texte du jeu est illisible (valeurs du wiki, nom interne de la carte).
+        static readonly Dictionary<string, int> BiomeSoil = new Dictionary<string, int> {
+            { "Royal Woodlands", 2 }, { "Cursed Royal Woodlands", 2 }, { "Coral Forest", 2 }, { "Moorlands", 2 }, { "Sealed Biome", 2 }, { "Bay", 2 }, { "Wasteland", 2 },
+            { "The Marshlands", 1 }, { "Cave", 1 }, { "Poro Biome", 0 } };
+
+        /// <summary>Fertilité annoncée au joueur : texte de la carte, puis modificateurs de région.</summary>
+        void ReadBiome(Ctx c, object state)
+        {
+            object biome = null;
+            foreach (var h in new[] { Svc("BiomeService"), Svc("BiomService"), Refl.Get(state, "Conditions", "conditions") }.Where(x => x != null))
+            {
+                var b = Refl.Get(h, "CurrentBiome", "currentBiome", "Biome", "biome");
+                if (b is string) Index(Refl.Get(Settings, "biomes")).TryGetValue((string)b, out b);
+                if (b == null || b is string) b = Refl.Fields(h.GetType()).Select(f => SafeGet(f, h)).FirstOrDefault(v => v != null && v.GetType().Name == "BiomeModel");
+                if (b != null) { biome = b; break; }
+            }
+            string name = Refl.NameOf(biome), key = Refl.Get(Refl.Get(biome, "soilGrade"), "key", "Key") as string ?? "";
+            var m = Regex.Match(key, "SoilGrade_?(None|No|Small|Low|Medium|Average|Big|Large|High|Rich)", RegexOptions.IgnoreCase); int lvl;
+            if (m.Success) { string g = m.Groups[1].Value.ToLowerInvariant(); c.SoilLevel = g.StartsWith("no") ? 0 : g == "small" || g == "low" ? 1 : g == "medium" || g == "average" ? 2 : 3; }
+            else if (name != null && BiomeSoil.TryGetValue(name, out lvl)) c.SoilLevel = lvl;
+            var active = new HashSet<string>(); int left = 4000;
+            foreach (var h in new[] { "Conditions", "Effects", "Perks", "World" }.Select(n => Refl.Get(state, n)).Concat(new[] { Svc("ConditionsService"), Svc("PerksService") }))
+                Collect(h, 3, active, ref left);
+            string mod = active.Contains("ModifierEffect_NoGrass") ? "NoGrass" : active.Contains("ModifierEffect_AdditionalGrass") ? "AdditionalGrass" : "-";
+            if (mod == "NoGrass") c.SoilLevel = 0; else if (mod == "AdditionalGrass") c.SoilLevel = Math.Min(3, (c.SoilLevel ?? 2) + 1);
+            Notes.Add("Fertilité annoncée : carte " + (name ?? "?") + ", texte " + (key == "" ? "?" : key) + ", modificateur " + mod + " (" + active.Count + " noms lus) → " + (c.SoilLevel.HasValue ? c.SoilLevel.ToString() : "NON LUE"));
+        }
+        /// <summary>Noms (textes et modèles) contenus dans un petit objet du jeu, en nombre borné.</summary>
+        static void Collect(object o, int depth, HashSet<string> found, ref int left)
+        {
+            if (o == null || left-- <= 0) return;
+            var s = o as string; if (s != null) { found.Add(s); return; }
+            var n = Refl.IsGame(o.GetType()) ? Refl.NameOf(o) : null; if (n != null) { found.Add(n); return; }
+            if (depth <= 0 || o is Delegate) return;
+            var d = o as IDictionary; if (d != null) { foreach (var k in d.Keys.Cast<object>().ToList()) { Collect(k, depth - 1, found, ref left); Collect(d[k], depth - 1, found, ref left); } return; }
+            var e = o as IEnumerable; if (e != null) { foreach (var x in e.Cast<object>().ToList()) Collect(x, depth - 1, found, ref left); return; }
+            if (!Refl.IsGame(o.GetType())) return;
+            foreach (var f in Refl.Fields(o.GetType())) if (f.FieldType == typeof(string) || !f.FieldType.IsValueType) Collect(SafeGet(f, o), depth - 1, found, ref left);
+        }
+
         /// <summary>La terre fertile est un type de case (FieldType.Grass) de la grille du terrain.</summary>
         void ReadGrass(Ctx c, object state, HashSet<string> hidden)
         {

@@ -15,7 +15,7 @@ namespace StormAdvisor
     [BepInPlugin("gatooz.stormadvisor", "Storm Advisor", Version)]
     public class Plugin : BaseUnityPlugin
     {
-        public const string Version = "0.5.3";
+        public const string Version = "0.5.4";
 
         class Slot { public object Option; public RectTransform Rect; public Rating Rating; }
         class Root { public Component Comp; public Kind? Kind; public bool Shown; public float ShownAt, NextLook; }
@@ -464,7 +464,7 @@ namespace StormAdvisor
             Func<Type, string> desc = t => t.FullName + " { " + string.Join(", ", Refl.Fields(t).Select(f => TypeName(f.FieldType) + " " + f.Name).ToArray()) + " }";
             part("Types de carte et d'objectifs", () =>
             {
-                foreach (var t in Refl.GameTypes.Where(t => !t.IsEnum && !t.Name.Contains("<") && (t.Name.StartsWith("Field") && !typeof(Component).IsAssignableFrom(t) || Regex.IsMatch(t.Name, "^(Glade|GladeState|GladesService|Deposits?(State|Service)|ResourceDeposit(State|Model)?|Lake(State|Model|sService)?|Ore(State|Model|Service)?|Grass(Service|State)?|GrassState|House(State|Model)?|MapState|WorldState|OrderLogicsSet|MapService|Map|Field|FieldType|IMapService)$") || t.Name.EndsWith("Logic") && t.Namespace.Contains("Orders")))) sb.AppendLine(desc(t));
+                foreach (var t in Refl.GameTypes.Where(t => !t.IsEnum && !t.Name.Contains("<") && (t.Name.StartsWith("Field") && !typeof(Component).IsAssignableFrom(t) || Regex.IsMatch(t.Name, "^(Glade|GladeState|GladesService|Deposits?(State|Service)|ResourceDeposit(State|Model)?|Lake(State|Model|sService)?|Ore(State|Model|Service)?|Grass(Service|State)?|GrassState|House(State|Model)?|MapState|WorldState|OrderLogicsSet|MapService|Map|Field|FieldType|IMapService|BiomeModel|BiomeService|ConditionsState|ConditionsService|EffectsState|PerksState)$") || t.Name.EndsWith("Logic") && t.Namespace.Contains("Orders")))) sb.AppendLine(desc(t));
                 foreach (var t in Refl.GameTypes.Where(t => Regex.IsMatch(t.Name, "^(ReputationService|House)$"))) sb.AppendLine(t.Name + " méthodes : " + string.Join(", ", t.GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public).Where(m => m.GetParameters().Length == 0 && (m.ReturnType == typeof(int) || m.ReturnType == typeof(float))).Select(m => m.Name).Distinct().ToArray()));
             });
             if (!game.InGame) part("Carte du monde et préparation", () =>
