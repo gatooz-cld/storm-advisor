@@ -4,7 +4,7 @@
     <AssemblyName>StormAdvisor</AssemblyName>
     <RootNamespace>StormAdvisor</RootNamespace>
     <LangVersion>latest</LangVersion>
-    <Version>0.5.1</Version>
+    <Version>0.5.2</Version>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <DebugType>none</DebugType>
     <!-- Facultatif : -p:BepInExCore=<dossier BepInEx/core> pour compiler sans le flux NuGet de BepInEx. -->

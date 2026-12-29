@@ -110,11 +110,13 @@ namespace StormAdvisor
         }
 
         static string NodeKind(BuildingInfo b) { return b.Kind == "FishingHut" ? "Lake" : b.Kind == "GathererHut" ? "Deposit" : b.Kind == "Mine" ? "Ore" : null; }
-        /// <summary>Un camp, une hutte ou une mine ne produit que ce que la carte découverte contient (si elle est lue).</summary>
+        /// <summary>
+        /// Un camp, une hutte ou une mine ne produit que ce que la carte découverte contient (si elle est lue).
+        /// Une ferme n'a pas cette limite : la terre fertile est la même partout et accepte toutes les cultures de la ferme.
+        /// </summary>
         bool Reach(BuildingInfo b, string good)
         {
             string k = NodeKind(b); int[] v;
-            if (b.Kind == "Farm" && c.MapKnown.Contains("Grass") && c.FertileSoil == 0) return false;
             if (k == null || !c.MapKnown.Contains(k)) return true;
             return c.Nodes.TryGetValue(good, out v) && v[0] + (b.Name.StartsWith("Primitive") ? 0 : v[1]) > 0;
         }
@@ -304,7 +306,12 @@ namespace StormAdvisor
                 int have; bool already = bestGrade.TryGetValue(rec.Good, out have) && CanProduce(rec.Good);
                 float grade = rec.Grade >= 3 ? 1.2f : rec.Grade == 2 ? 1f : rec.Grade == 1 ? 0.72f : 0.45f;
                 v *= grade;
-                if (already) { v *= have >= rec.Grade ? 0.2f : 0.55f; why = null; }
+                if (already)
+                {
+                    // Une culture remplace un gisement qui s'épuise : elle garde de la valeur, sauf si une ferme la donne déjà.
+                    bool lasting = farm && !c.Owned().Any(o => FarmB.Contains(o.Name) && o.Recipes.Any(x => x.Good == rec.Good));
+                    v *= lasting ? 0.7f : have >= rec.Grade ? 0.2f : 0.55f; if (!lasting) why = null;
+                }
                 int missing = rec.Slots.Count(s => !s.Any(Available));
                 if (missing > 0 && KnowsBuildings) { v *= missing == 1 ? 0.55f : 0.35f; if (why != null) why += " (ingrédients manquants)"; }
                 vals.Add(new KeyValuePair<float, string>(v, why));
@@ -317,7 +324,7 @@ namespace StormAdvisor
                 RaceInfo info; if (!Db.Races.TryGetValue(race, out info)) continue;
                 if (b.Tags.Any(info.Tags.Contains)) r.Add(5, "spécialité des " + info.Label);
             }
-            if (farm) { r.Add(6, "source renouvelable (terre fertile requise)"); if (KnowsBuildings && FarmB.Count(c.Owns) >= 2) r.Add(-9, "tu as déjà plusieurs fermes"); }
+            if (farm) r.Add(8, "cultive à volonté : " + string.Join(", ", b.Recipes.Select(x => L(x.Good)).Distinct().ToArray()));
             if (camp) r.Add(3, "gros gisements exploitables");
             Map(b, r, farm, camp);
             if (c.Late > 0)
@@ -335,8 +342,9 @@ namespace StormAdvisor
             float soft = c.Year <= 1 ? 0.6f : 1;   // en début de partie, presque tout reste à découvrir
             if (farm && b.Kind == "Farm" && c.MapKnown.Contains("Grass"))
             {
-                if (c.FertileSoil < 8) r.Add(-20 * soft, c.FertileSoil == 0 ? "aucune terre fertile découverte" : "très peu de terre fertile (" + c.FertileSoil + " cases)");
-                else r.Add(Math.Min(9, c.FertileSoil / 5f), c.FertileSoil + " cases de terre fertile");
+                // La qualité du sol ne compte pas ; seule l'absence totale de terre découverte retarde la ferme.
+                if (c.FertileSoil == 0) r.Add(-10 * soft, "pas encore de terre fertile découverte");
+                else r.Add(5, "terre fertile disponible (" + c.FertileSoil + " cases)");
             }
             string kind = NodeKind(b);
             if (kind == null || !c.MapKnown.Contains(kind)) return;

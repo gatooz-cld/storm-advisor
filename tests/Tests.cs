@@ -106,7 +106,10 @@ static class T
         Ctx City(Action<Ctx> a = null) { var x = new Ctx { Year = 4, Hostility = 1, GoodsKnown = true, BuildingsKnown = true }; x.Races["Beaver"] = 6; x.Races["Lizard"] = 6; x.Built["Crude Workstation"] = 1; x.Built["Trading Post"] = 1; x.Goods["[Food Raw] Meat"] = 80; a?.Invoke(x); return x; }
         float Bd(string b, Action<Ctx> a = null) => new Scorer(City(a)).Building(b).Score;
         Ok(Bd("Forager's Camp", x => { x.MapKnown.Add("Deposit"); x.Nodes["[Food Raw] Roots"] = new[] { 1, 2 }; }) > Bd("Forager's Camp") && Bd("Forager's Camp", x => x.MapKnown.Add("Deposit")) < Bd("Forager's Camp"), "camp : gisements > inconnu > aucun");
-        Ok(Bd("SmallFarm", x => { x.MapKnown.Add("Grass"); x.FertileSoil = 40; }) > Bd("SmallFarm", x => x.MapKnown.Add("Grass")) + 20, "ferme : terre fertile");
+        Ok(Bd("SmallFarm", x => { x.MapKnown.Add("Grass"); x.FertileSoil = 40; }) > Bd("SmallFarm", x => x.MapKnown.Add("Grass")) + 8, "ferme : terre fertile");
+        Ok(new[] { ("SmallFarm", "[Food Raw] Vegetables"), ("SmallFarm", "[Food Raw] Grain"), ("Homestead", "[Food Raw] Mushrooms"), ("Plantation", "[Mat Raw] Plant Fibre") }.All(q => new Scorer(City(x => { x.Built[q.Item1] = 1; x.MapKnown.UnionWith(new[] { "Deposit", "Grass" }); x.FertileSoil = 5; })).CanProduce(q.Item2)), "une ferme produit toutes ses cultures, sans gisement");
+        Action<Ctx> soil = x => { x.MapKnown.Add("Grass"); x.FertileSoil = 5; }; Ok(Bd("SmallFarm", soil) == Bd("SmallFarm", x => { x.MapKnown.Add("Grass"); x.FertileSoil = 60; }), "le type et la quantité de terre ne changent pas la note");
+        Ok(Bd("Bakery", x => { soil(x); x.Built["SmallFarm"] = 1; }) >= Bd("Bakery", soil), "une ferme rend les recettes à base de cultures plus faciles");
         Action<Ctx> late = x => { x.Reputation = 16; x.ReputationGoal = 18; }, danger = x => { x.Impatience = 12; x.ImpatienceMax = 14; };
         Ok(Bd("Smelter", late) < Bd("Smelter") && Bd("SmallFarm", late) < Bd("SmallFarm"), "victoire proche : moins d'investissement");
         var sc = Db.Effects.Values.First(e => e.Conds.Contains("scale") && e.Base > 50); Ok(new Scorer(City(late)).Effect(sc.Name, null, null).Score < new Scorer(City()).Effect(sc.Name, null, null).Score, "victoire proche : pilier qui s'accumule");
