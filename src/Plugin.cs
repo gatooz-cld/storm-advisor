@@ -15,7 +15,7 @@ namespace StormAdvisor
     [BepInPlugin("gatooz.stormadvisor", "Storm Advisor", Version)]
     public class Plugin : BaseUnityPlugin
     {
-        public const string Version = "0.4.2";
+        public const string Version = "0.4.3";
 
         class Slot { public object Option; public RectTransform Rect; public Rating Rating; }
         class Root { public Component Comp; public Kind? Kind; public bool Shown; public float ShownAt, NextLook; }
@@ -168,6 +168,7 @@ namespace StormAdvisor
             return true;
         }
 
+        static bool IsOrderPick(Root r) { return Regex.IsMatch(r.Comp.GetType().Name, "Pick(?!ed)"); }
         /// <summary>La liste des missions en cours, toujours affichée à droite de l'écran, n'est pas un choix : seules les vraies fenêtres comptent.</summary>
         static bool InPopup(Component c)
         {
@@ -180,18 +181,22 @@ namespace StormAdvisor
             if (now >= nextRoots) RefreshRoots(now);
             if (now >= nextOverrides) { nextOverrides = now + 5; LoadOverrides(); }
 
-            List<Slot> found = null; Root from = null;
+            var open = new List<KeyValuePair<Root, List<Slot>>>();
+            // La fenêtre « Missions » liste les missions déjà acceptées : si le jeu a une fenêtre de choix à part, elle seule compte.
+            bool orderPick = roots.Any(r => r.Kind == Kind.Order && IsOrderPick(r));
             foreach (var r in roots)
             {
                 if (!Visible(r.Comp)) { r.Shown = false; continue; }
                 if (!r.Shown) { r.Shown = true; r.ShownAt = now; r.NextLook = 0; }
-                if (now < r.NextLook || (r.Kind == Kind.Order && !InPopup(r.Comp))) continue;
+                if (now < r.NextLook || (r.Kind == Kind.Order && (!InPopup(r.Comp) || (orderPick && !IsOrderPick(r))))) continue;
                 var s = FindSlots(r.Comp, r.Kind.Value);
                 // Un panneau permanent sans choix n'est revu que toutes les 2 s ; une fenêtre qui vient de s'ouvrir, à chaque passage.
                 if (s.Count == 0 && now > r.ShownAt + 3) r.NextLook = now + 2;
-                if (s.Count > 0 && (found == null || s.Count(x => x.Rect != null) > found.Count(x => x.Rect != null))) { found = s; from = r; }
+                if (s.Count > 0) open.Add(new KeyValuePair<Root, List<Slot>>(r, s));
             }
-            if (found == null) { active = false; slots.Clear(); signature = ""; return; }
+            if (open.Count == 0) { active = false; slots.Clear(); signature = ""; return; }
+            var front = open[Layout.Front(open.Select(o => new Seen { ShownAt = o.Key.ShownAt, Cards = o.Value.Count(x => { Box b; return ScreenBox(x.Rect, out b); }) }).ToList())];
+            var found = front.Value; var from = front.Key;
 
             kind = from.Kind.Value; current = from;
             var sig = kind + "|" + string.Join("|", found.Select(x => (x.Option as string ?? Refl.NameOf(x.Option) ?? "") + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(x.Option)).ToArray());
@@ -255,7 +260,7 @@ namespace StormAdvisor
                 }
             }
             var best = groups.Values.Where(g => g.Count <= 10)
-                .OrderByDescending(g => g.Count >= 2).ThenByDescending(g => g.Average(s => Area(s.Rect))).FirstOrDefault();
+                .OrderByDescending(g => k == Kind.Order && g[0].Option.GetType().Name.StartsWith("OrderPick")).ThenByDescending(g => g.Count >= 2).ThenByDescending(g => g.Average(s => Area(s.Rect))).FirstOrDefault();
             if (best != null) return best;
 
             // 2) Sinon on reconnaît le nom affiché sur la carte.

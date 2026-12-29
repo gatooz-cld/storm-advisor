@@ -71,6 +71,10 @@ static class T
         Corner(titles, "titres réels");
         Corner(titles.Append(new Box(1225, 580, 200, 40)).ToArray(), "titre haut placé");
         var edge = Layout.Place(new[] { new Box(0, 0, 300, 300) }, 46, 1920, 1080, new Box[0])[0]; Ok(edge.X >= 0 && edge.Y >= 0, "reste dans l'écran");
+        // Fenêtre au premier plan : 3 missions en cours derrière, 2 nouvelles devant (vraie capture)
+        int F(params (float t, int n)[] w) => Layout.Front(w.Select(x => new Seen { ShownAt = x.t, Cards = x.n }).ToList());
+        Ok(F((10, 3), (12, 2)) == 1 && F((12, 2), (10, 3)) == 0, "la dernière fenêtre ouverte l'emporte");
+        Ok(F((10, 3), (12, 0)) == 0, "une fenêtre sans carte visible ne gagne pas"); Ok(F((10, 1), (10, 3)) == 1 && F() == -1, "ouvertes ensemble : le plus de cartes");
         // Départage
         var cmp = new[] { 54f, 48, 44, 41 }.Select(x => new Rating(x)).ToList(); Rating.Compare(cmp);
         Ok(string.Concat(cmp.Select(x => x.Grade)) == "BCCD" && string.Concat(cmp.Select(x => x.Rank)) == "1234", "départage : " + string.Concat(cmp.Select(x => x.Grade + x.Rank)));

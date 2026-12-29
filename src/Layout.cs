@@ -12,8 +12,27 @@ namespace StormAdvisor
         public bool Hits(Box o) { return X < o.X + o.W && o.X < X + W && Y < o.Y + o.H && o.Y < Y + H; }
     }
 
+    /// <summary>Une fenêtre ouverte où des choix ont été trouvés.</summary>
+    public struct Seen { public float ShownAt; public int Cards; }
+
     public static class Layout
     {
+        /// <summary>
+        /// Plusieurs fenêtres peuvent être ouvertes l'une derrière l'autre : la bonne est la dernière ouverte
+        /// dont les cartes sont à l'écran, pas celle qui a le plus de cartes. Renvoie -1 si la liste est vide.
+        /// </summary>
+        public static int Front(IList<Seen> w)
+        {
+            int best = -1;
+            for (int i = 0; i < w.Count; i++)
+            {
+                if (best < 0) { best = i; continue; }
+                Seen a = w[i], b = w[best];
+                if (a.Cards > 0 != b.Cards > 0 ? a.Cards > 0 : a.ShownAt != b.ShownAt ? a.ShownAt > b.ShownAt : a.Cards > b.Cards) best = i;
+            }
+            return best;
+        }
+
         /// <summary>
         /// Pose chaque lettre à cheval sur le coin en haut à gauche de sa carte. Si l'une d'elles toucherait un texte,
         /// toutes remontent un peu (jamais vers la gauche : elles mordraient sur la carte voisine).
