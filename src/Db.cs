@@ -8,7 +8,13 @@ using System.Reflection;
 namespace StormAdvisor
 {
     public class NeedInfo { public string Good; public int Bonus; public string Service; }
-    public class RaceInfo { public string Name, Label; public List<NeedInfo> Needs = new List<NeedInfo>(); public string[] Tags; }
+    public class RaceInfo
+    {
+        /// <summary>Besoins de logement : toit simple (sauf grenouilles) et maison de l'espèce, 3 points chacun.</summary>
+        public IEnumerable<string> Housing { get { if (Name != "Frog") yield return "Any Housing"; yield return Species + " Housing"; } }
+        public string Species { get { return Name == "Foxes" ? "Fox" : Name; } }
+        public string Name, Label; public List<NeedInfo> Needs = new List<NeedInfo>(); public string[] Tags;
+    }
     public class RecipeInfo { public string Building, Good; public int Grade; public List<string[]> Slots = new List<string[]>(); }
     public class BuildingInfo { public string Name, English, Kind; public string[] Tags, Services; public List<RecipeInfo> Recipes = new List<RecipeInfo>(); }
     public class EffectInfo { public string Name, English; public int Base; public string[] Conds; }

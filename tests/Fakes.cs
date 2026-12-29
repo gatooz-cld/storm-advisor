@@ -34,11 +34,13 @@ namespace Eremite.Model.State
     public class OrderPickState { public string model; public int setIndex; public List<string> rewards; }
     public class NewcomersGroup { public Dictionary<string, int> races; public List<Good> goods; }
     public class NewcomersState { public List<NewcomersGroup> newcomers = new(); }
+    public class VillagerState { public string race; public bool isAlive = true; public List<string> needsfulfilled = new(); }
+    public class ActorsState { public List<VillagerState> villagers = new(); }
     public class ContentState { public List<string> buildings = new(); }
 }
 namespace Eremite.Services
 {
-    public class StateService { public Model.State.ContentState Content = new(); public Model.State.NewcomersState Newcomers = new(); }
+    public class StateService { public Model.State.ContentState Content = new(); public Model.State.NewcomersState Newcomers = new(); public Model.State.ActorsState Actors = new(); }
     public class CornerstonesService { public List<Model.State.RewardPickState> Picks = new(); }
     public class Building { public Model.BuildingModel BuildingModel { get; set; } }
     public class BuildingsService { public Dictionary<int, Building> Buildings { get; } = new(); }

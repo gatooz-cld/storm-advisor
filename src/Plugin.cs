@@ -15,13 +15,13 @@ namespace StormAdvisor
     [BepInPlugin("gatooz.stormadvisor", "Storm Advisor", Version)]
     public class Plugin : BaseUnityPlugin
     {
-        public const string Version = "0.4.3";
+        public const string Version = "0.4.4";
 
         class Slot { public object Option; public RectTransform Rect; public Rating Rating; }
         class Root { public Component Comp; public Kind? Kind; public bool Shown; public float ShownAt, NextLook; }
         int typeCursor; Root current;
         readonly System.Diagnostics.Stopwatch watch = new System.Diagnostics.Stopwatch();
-        int ticks; double totalMs, maxMs, choiceMs; int choiceTicks; float measuredSince;
+        int ticks; double totalMs, maxMs, choiceMs, searchMs; int choiceTicks; float measuredSince;
 
         readonly GameReader game = new GameReader();
         List<Type> rootTypes;
@@ -135,7 +135,7 @@ namespace StormAdvisor
                 var all = Refl.GameTypes;
                 if (all.Length == 0) return;
                 rootTypes = all.Where(t => typeof(MonoBehaviour).IsAssignableFrom(t) && !t.IsAbstract && !t.ContainsGenericParameters
-                    && !Ignored.IsMatch(t.Name) && KindOf(t.Name) != null && Regex.IsMatch(t.Name, "(Popup|Panel|Screen|Window|View|HUD)$")).ToList();
+                    && !Ignored.IsMatch(t.Name) && t.Name != "OrdersHUD" && !t.Name.Contains("Poll") && KindOf(t.Name) != null && Regex.IsMatch(t.Name, "(Popup|Panel|Screen|Window|View|HUD)$")).ToList();
                 Logger.LogInfo("Fenêtres suivies : " + string.Join(", ", rootTypes.Select(t => t.Name + "=" + KindOf(t.Name)).ToArray()));
             }
             roots.RemoveAll(r => r.Comp == null);
@@ -152,12 +152,15 @@ namespace StormAdvisor
                     if (c != null && c.gameObject.scene.IsValid() && !roots.Any(r => ReferenceEquals(r.Comp, c)))
                         roots.Add(new Root { Comp = c, Kind = KindOf(t.Name) });
             }
-            nextRoots = now + (typeCursor < rootTypes.Count ? 0 : 1);
+            nextRoots = now + (typeCursor < rootTypes.Count ? 0 : 20);   // tout est créé au début de la partie : revérifier rarement suffit
         }
 
         static bool Visible(Component c)
         {
             if (c == null || !c.gameObject.activeInHierarchy) return false;
+            // Une fenêtre fermée reste active dans le jeu : seul son contenu est éteint.
+            var content = Refl.IsKind(c, "Popup") ? Refl.Get(c, "content") as Component : null;
+            if (content != null && !content.gameObject.activeInHierarchy) return false;
             var canvas = c.GetComponentInParent<Canvas>() ?? c.GetComponentInChildren<Canvas>();
             if (canvas == null || !canvas.isActiveAndEnabled) return false;
             for (var t = c.transform; t != null; t = t.parent)
@@ -178,7 +181,10 @@ namespace StormAdvisor
         void Tick(float now)
         {
             if (!showLetters.Value || !game.InGame) { active = false; slots.Clear(); if (!game.InGame) { roots.Clear(); typeCursor = 0; nextRoots = 0; signature = ""; } return; }
-            if (now >= nextRoots) RefreshRoots(now);
+            if (now >= nextRoots && (!active || typeCursor < (rootTypes == null ? 1 : rootTypes.Count)))
+            {
+                double t0 = watch.Elapsed.TotalMilliseconds; RefreshRoots(now); searchMs += watch.Elapsed.TotalMilliseconds - t0;
+            }
             if (now >= nextOverrides) { nextOverrides = now + 5; LoadOverrides(); }
 
             var open = new List<KeyValuePair<Root, List<Slot>>>();
@@ -427,8 +433,8 @@ namespace StormAdvisor
             var sb = new StringBuilder();
             Action<string, Action> part = (t, a) => { sb.AppendLine().AppendLine("## " + t); try { a(); } catch (Exception e) { sb.AppendLine("ERREUR " + e); } };
             sb.AppendLine("Storm Advisor " + Version + " — jeu " + Application.version + " — Unity " + Application.unityVersion + " — " + Screen.width + "x" + Screen.height);
-            part("Temps pris par le mod", () => sb.AppendLine(string.Format("{0} passages, moyenne {1:0.00} ms, maximum {2:0.00} ms ; pendant un choix : {3} passages, moyenne {4:0.00} ms ; {5:0.000} % du temps ; {6:0} images/s",
-                ticks, totalMs / Math.Max(1, ticks), maxMs, choiceTicks, choiceMs / Math.Max(1, choiceTicks), totalMs / 10 / Math.Max(1, Time.unscaledTime - measuredSince), 1 / Mathf.Max(0.0001f, Time.smoothDeltaTime))));
+            part("Temps pris par le mod", () => sb.AppendLine(string.Format("{0} passages, moyenne {1:0.00} ms, maximum {2:0.00} ms ; pendant un choix : {3} passages, moyenne {4:0.00} ms ; recherche des fenêtres : {6:0} ms en tout ; {5:0.000} % du temps",
+                ticks, totalMs / Math.Max(1, ticks), maxMs, choiceTicks, choiceMs / Math.Max(1, choiceTicks), totalMs / 10 / Math.Max(1, Time.unscaledTime - measuredSince), searchMs)));
             part("Fenêtres suivies", () => { foreach (var r in roots) sb.AppendLine(r.Comp.GetType().Name + "=" + r.Kind + " visible=" + r.Shown); });
             part("Partie", () => { sb.AppendLine("InGame=" + game.InGame); game.ReadContext(); foreach (var n in game.Notes) sb.AppendLine(n); });
             part("Réglages", () => sb.AppendLine(string.Format("effets {0}, bâtiments {1}, produits {2}, ordres {3}, espèces {4}", game.Effects.Count, game.Buildings.Count, game.Goods.Count, game.Orders.Count, game.Races.Count)));

@@ -11,6 +11,8 @@ namespace StormAdvisor
         public Dictionary<string, int> Goods = new Dictionary<string, int>();
         public Dictionary<string, int> Built = new Dictionary<string, int>();
         public HashSet<string> Unlocked = new HashSet<string>();
+        /// <summary>Espèce -> besoin (nom interne) -> part des habitants chez qui le jeu le compte comme rempli.</summary>
+        public Dictionary<string, Dictionary<string, float>> Fulfilled = new Dictionary<string, Dictionary<string, float>>();
         public int? Year, Hostility;
         public float? Impatience, ImpatienceMax;
         public bool GoodsKnown, BuildingsKnown;
@@ -364,6 +366,30 @@ namespace StormAdvisor
         }
 
         // ---------------------------------------------------------------- Nouveaux venus
+        bool NowMet(string race, string need) { Dictionary<string, float> d; float v; return c.Fulfilled.TryGetValue(race, out d) && d.TryGetValue(need, out v) && v >= 0.5f; }
+
+        /// <summary>Nom interne du besoin dans le jeu (fautes de frappe comprises).</summary>
+        static string NeedName(NeedInfo n)
+        {
+            if (n.Service != null) return n.Service == "Leisure" ? "Leasiure" : n.Service == "Brawling" ? "Bloodthirst" : n.Service;
+            return n.Good == "[Needs] Coats" ? "Clothes" : n.Good == "[Food Processed] Skewers" ? "Skewer" : n.Good.Substring(n.Good.IndexOf(']') + 1).Trim();
+        }
+
+        bool Housed(RaceInfo i, string need)
+        {
+            if (NowMet(i.Name, need)) return true;
+            return c.Built.Keys.Any(b => !b.Contains("Haunted") && (need == "Any Housing" && b.EndsWith("Shelter") || b.EndsWith(i.Species + " House")));
+        }
+
+        /// <summary>Besoins d'une espèce déjà remplis, ou que la ville peut remplir : nombre, total, et part pondérée par le moral gagné.</summary>
+        public void Coverage(RaceInfo i, out int met, out int total, out float part)
+        {
+            var ok = i.Needs.Where(n => NowMet(i.Name, NeedName(n)) || (CanProduce(n.Good) || c.Stock(n.Good) > 30) && (n.Service == null || c.Owned().Any(b => b.Services.Contains(n.Service)))).ToList();
+            var homes = i.Housing.ToList(); int h = homes.Count(x => Housed(i, x));
+            met = ok.Count + h; total = i.Needs.Count + homes.Count;
+            part = (ok.Sum(n => (float)n.Bonus) + 3 * h) / (i.Needs.Sum(n => (float)n.Bonus) + 3 * homes.Count);
+        }
+
         public Rating Newcomers(Facts g)
         {
             var r = new Rating(38);
@@ -373,9 +399,8 @@ namespace StormAdvisor
             {
                 RaceInfo info; if (!Db.Races.TryGetValue(x.Key, out info)) continue;
                 float w = x.Value / (float)Math.Max(1, total);
-                float covered = info.Needs.Where(n => (CanProduce(n.Good) || c.Stock(n.Good) > 30) && (n.Service == null || c.Owned().Any(b => b.Services.Contains(n.Service)))).Sum(n => (float)n.Bonus);
-                float all = info.Needs.Sum(n => (float)n.Bonus);
-                if (KnowsBuildings) r.Add((covered / all * 34 - 6) * w, string.Format("{0} : {1:0} % de leurs besoins couverts", info.Label, 100 * covered / all));
+                int met, needs; float part; Coverage(info, out met, out needs, out part);
+                if (KnowsBuildings) r.Add((part * 34 - 6) * w, string.Format("{0} : {1} besoin{2} sur {3} rempli{2} ou faisable{2}", info.Label, met, met > 1 ? "s" : "", needs));
                 int jobs = c.Built.Keys.Count(b => { BuildingInfo bi; return Db.Buildings.TryGetValue(b, out bi) && bi.Tags.Any(info.Tags.Contains); });
                 if (jobs > 0) r.Add(Math.Min(9, jobs * 3) * w, jobs + " bâtiment(s) de spécialité " + info.Label);
                 if (c.Races.Count > 0 && !c.Races.ContainsKey(x.Key)) r.Add(-5 * w, "nouvelle espèce à satisfaire : " + info.Label);
@@ -387,7 +412,7 @@ namespace StormAdvisor
                 gv += v; if (v > bv) { bv = v; bn = x.Key; }
             }
             if (bn != null) r.Add(Math.Min(16, gv * 0.55f), string.Format("apporte {0} {1}", g.Goods[bn], L(bn)));
-            if (c.GoodsKnown && c.Population > 0 && FoodStock() < c.Population * 3 && total > 3) r.Add(-7, "ta nourriture est basse");
+            if (c.GoodsKnown && c.Population > 0 && FoodStock() < c.Population * 3) r.Add(-Math.Min(10, 1.8f * total), "ta nourriture est basse");
             return r.Clamp();
         }
     }

@@ -75,6 +75,19 @@ static class T
         int F(params (float t, int n)[] w) => Layout.Front(w.Select(x => new Seen { ShownAt = x.t, Cards = x.n }).ToList());
         Ok(F((10, 3), (12, 2)) == 1 && F((12, 2), (10, 3)) == 0, "la dernière fenêtre ouverte l'emporte");
         Ok(F((10, 3), (12, 0)) == 0, "une fenêtre sans carte visible ne gagne pas"); Ok(F((10, 1), (10, 3)) == 1 && F() == -1, "ouvertes ensemble : le plus de cartes");
+        // Besoins des nouveaux venus : ville du diagnostic réel (3 maisons de castor, une grande hutte)
+        var town = new Ctx { Year = 3, Hostility = 0, GoodsKnown = true, BuildingsKnown = true }; town.Races["Beaver"] = 5; town.Races["Lizard"] = 6; town.Races["Foxes"] = 1;
+        foreach (var b in new[] { "Big Shelter", "Beaver House", "Stonecutter's Camp", "Trapper's Camp", "Harvester Camp", "Primitive Forager's Camp", "Crude Workstation", "Makeshift Post", "Cookhouse", "Carpenter", "Trading Post", "Rain Catcher" }) town.Built[b] = 1;
+        (int met, int total) Cov(string race) { new Scorer(town).Coverage(Db.Races[race], out var m, out var tt, out var pp); Ok(pp >= 0 && pp <= 1, "part"); return (m, tt); }
+        Ok(Cov("Beaver") == (2, 8), "castors logés : " + Cov("Beaver")); Ok(Cov("Lizard").met >= 1 && Cov("Lizard").total == 8, "lézards : " + Cov("Lizard"));
+        Ok(Db.Races.Keys.All(x => Cov(x).total == 8), "8 besoins par espèce, comme à l'écran");
+        Ok(Db.Races.Values.All(x => x.Housing.Contains("Any Housing") == (x.Name != "Frog")) && Db.Races["Foxes"].Housing.Contains("Fox Housing"), "toit simple : tous sauf les grenouilles");
+        town.Fulfilled["Beaver"] = new() { ["Leasiure"] = 1, ["Clothes"] = 0.6f, ["Biscuits"] = 0.2f }; Ok(Cov("Beaver").met == 4, "besoins remplis lus dans le jeu : " + Cov("Beaver"));
+        town.Fulfilled.Clear(); town.Built["Haunted Ruined Lizard House"] = 1; var lz = Cov("Lizard").met; town.Built["Lizard House"] = 1; Ok(Cov("Lizard").met == lz + 1, "maison hantée non comptée"); town.Built.Remove("Lizard House");
+        for (int i = 0; i < 4; i++) GameMB.S.Actors.villagers.Add(new VillagerState { race = "Human", needsfulfilled = i < 3 ? new() { "Any Housing" } : new() });
+        Ok(gr.ReadContext().Fulfilled["Human"]["Any Housing"] == 0.75f, "lecture de needsfulfilled");
+        town.Goods["[Food Raw] Meat"] = 11; Facts Gp(int b, params (string, int)[] g) { var x = new Facts(); x.Races["Beaver"] = b; x.Races["Lizard"] = 1; x.Races["Foxes"] = 1; foreach (var (n1, a1) in g) x.Goods[n1] = a1; return x; }
+        foreach (var x in new[] { new Scorer(town).Newcomers(Gp(1, ("[Mat Raw] Stone", 25))), new Scorer(town).Newcomers(Gp(2, ("[Mat Processed] Planks", 4), ("[Food Raw] Vegetables", 5), ("[Mat Processed] Pipe", 1))) }) Console.WriteLine($"  GROUPE {x.Score:0.0} {x.Reasons(9)}");
         // Départage
         var cmp = new[] { 54f, 48, 44, 41 }.Select(x => new Rating(x)).ToList(); Rating.Compare(cmp);
         Ok(string.Concat(cmp.Select(x => x.Grade)) == "BCCD" && string.Concat(cmp.Select(x => x.Rank)) == "1234", "départage : " + string.Concat(cmp.Select(x => x.Grade + x.Rank)));

@@ -98,6 +98,8 @@ namespace StormAdvisor
 
             ReadRaces(c, state);
             Notes.Add("Espèces : " + (c.Races.Count > 0 ? string.Join(", ", c.Races.Select(x => x.Key + "×" + x.Value).ToArray()) : "NON LUES"));
+            ReadFulfilled(c, state);
+            Notes.Add("Besoins remplis : " + (c.Fulfilled.Count > 0 ? string.Join(" ; ", c.Fulfilled.Select(r => r.Key + " = " + string.Join(", ", r.Value.Select(n => n.Key + " " + (100 * n.Value).ToString("0") + "%").ToArray())).ToArray()) : "NON LUS"));
             ReadGoods(c, state);
             Notes.Add("Stocks : " + (c.GoodsKnown ? c.Goods.Count + " produits" : "NON LUS"));
 
@@ -157,6 +159,22 @@ namespace StormAdvisor
                 if (tally.Count > 0 && (best == null || tally.Values.Sum() > best.Values.Sum())) best = tally;
             }
             if (best != null) c.Races = best;
+        }
+
+        /// <summary>Le jeu note pour chaque habitant la liste de ses besoins remplis (VillagerState.needsfulfilled).</summary>
+        static void ReadFulfilled(Ctx c, object state)
+        {
+            var count = new Dictionary<string, int>();
+            foreach (var v in Refl.Items(Refl.Get(Refl.Get(state, "Actors", "actors"), "villagers")))
+            {
+                var race = Refl.Get(v, "race") as string;
+                if (race == null || !Db.Races.ContainsKey(race) || Equals(Refl.Get(v, "isAlive"), false)) continue;
+                int k; count.TryGetValue(race, out k); count[race] = k + 1;
+                Dictionary<string, float> d; if (!c.Fulfilled.TryGetValue(race, out d)) c.Fulfilled[race] = d = new Dictionary<string, float>();
+                foreach (var n in Refl.Items(Refl.Get(v, "needsfulfilled")).Select(x => x as string ?? Refl.NameOf(x)).Where(x => x != null).Distinct())
+                { float q; d.TryGetValue(n, out q); d[n] = q + 1; }
+            }
+            foreach (var r in c.Fulfilled) foreach (var n in r.Value.Keys.ToList()) r.Value[n] /= count[r.Key];
         }
 
         void ReadGoods(Ctx c, object state)
