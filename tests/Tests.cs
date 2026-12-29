@@ -57,23 +57,20 @@ static class T
         // Répartition des piliers dans cette partie
         Console.WriteLine("  PILIERS " + string.Join(" ", Db.Effects.Values.GroupBy(e => e.English).Select(g => s.Effect(g.First().Name, null, null).Grade).GroupBy(g => g).OrderBy(g => "SABCDE".IndexOf(g.Key)).Select(g => g.Key + "=" + g.Count())));
         // Placement
-        var none = new Box[0]; Box?[] L4(Box[] cs, Box[] tx, Box[] bt) => Layout.Place(cs, 46, 1920, 1080, tx, bt);
-        // Fenêtre « Bonus de réputation » mesurée sur une vraie capture 1920x1080 : 4 cartes, bouton « Nouv. donne » dessous.
+        // Fenêtre « Bonus de réputation » mesurée sur une vraie capture 1920x1080.
         var four = new[] { new Box(465, 566, 234, 308), new Box(717, 566, 234, 308), new Box(969, 566, 234, 308), new Box(1221, 566, 234, 308) };
-        var reroll = new[] { new Box(832, 890, 220, 36), new Box(1054, 886, 46, 44) }; var pick = four.Select(c => new Box(c.X + 10, 824, 214, 34)).ToArray();
-        var ps = L4(four, new[] { new Box(886, 900, 112, 20), new Box(1090, 916, 14, 18) }, reroll.Concat(pick).ToArray());
-        Ok(ps.All(x => x != null) && ps.Select(x => x.Value.Y).Distinct().Count() == 1, "4 plans : lettres alignées");
-        Ok(ps.All(x => x.Value.Y >= 874) && !ps.Any(x => reroll.Any(b => b.Hits(x.Value))), "sous les cartes, sans toucher le bouton");
-        Ok(Enumerable.Range(0, 4).All(i => ps[i].Value.X >= four[i].X && ps[i].Value.X + 46 <= four[i].X + 234), "chaque lettre sous sa carte");
-        Ok(L4(new[] { new Box(400, 500, 300, 575) }, none, none)[0] == null, "carte en bas d'écran : panneau");
-        Ok(L4(four, new[] { new Box(960, 870, 260, 200) }, none).All(x => x == null), "une carte bloquée : rangée entière dans le panneau");
-        var grid = L4(new[] { new Box(100, 100, 200, 200), new Box(100, 400, 200, 200) }, none, none); Ok(grid[0].Value.Y < 400 && grid[1].Value.Y > 600, "deux rangées");
-        // Fenêtre « Choisissez un pilier » mesurée sur une vraie capture : deux boutons côte à côte barrent la carte du milieu.
-        var three = new[] { new Box(573, 560, 234, 306), new Box(843, 560, 234, 306), new Box(1113, 560, 234, 306) };
-        var bars = new[] { new Box(716, 884, 212, 36), new Box(925, 880, 44, 44), new Box(986, 884, 218, 36) };
-        var pp = L4(three, new[] { new Box(950, 910, 24, 18) }, bars);
-        Ok(pp.All(x => x != null) && pp.Select(x => x.Value.Y).Distinct().Count() == 1, "3 piliers : lettres alignées");
-        Ok(!pp.Any(x => bars.Any(b => b.Hits(x.Value))) && pp.All(x => x.Value.Y + 46 < 994), "piliers : ni boutons ni barre du bas");
+        var titles = four.Select(c => new Box(c.X + 18, 607, 198, 22)).ToArray();
+        void Corner(Box[] tx, string why)
+        {
+            var ps = Layout.Place(four, 46, 1920, 1080, tx);
+            Ok(Enumerable.Range(0, 4).All(i => ps[i].X < four[i].X && ps[i].X + 46 > four[i].X && ps[i].Y < four[i].Y && ps[i].Y + 46 > four[i].Y), why + " : sur le coin en haut à gauche");
+            Ok(ps.Select(x => x.Y).Distinct().Count() == 1 && Enumerable.Range(1, 3).All(i => Math.Abs(ps[i].X - ps[i - 1].X - 252) < 0.01f), why + " : alignées");
+            Ok(!ps.Any(x => tx.Any(x.Hits)), why + " : titres lisibles");
+            Ok(!Enumerable.Range(1, 3).Any(i => ps[i].Hits(four[i - 1])), why + " : n'empiète pas sur la carte voisine");
+        }
+        Corner(titles, "titres réels");
+        Corner(titles.Append(new Box(1225, 580, 200, 40)).ToArray(), "titre haut placé");
+        var edge = Layout.Place(new[] { new Box(0, 0, 300, 300) }, 46, 1920, 1080, new Box[0])[0]; Ok(edge.X >= 0 && edge.Y >= 0, "reste dans l'écran");
         // Départage
         var cmp = new[] { 54f, 48, 44, 41 }.Select(x => new Rating(x)).ToList(); Rating.Compare(cmp);
         Ok(string.Concat(cmp.Select(x => x.Grade)) == "BCCD" && string.Concat(cmp.Select(x => x.Rank)) == "1234", "départage : " + string.Concat(cmp.Select(x => x.Grade + x.Rank)));

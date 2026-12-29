@@ -15,7 +15,7 @@ namespace StormAdvisor
     [BepInPlugin("gatooz.stormadvisor", "Storm Advisor", Version)]
     public class Plugin : BaseUnityPlugin
     {
-        public const string Version = "0.3.1";
+        public const string Version = "0.4.0";
 
         class Slot { public object Option; public RectTransform Rect; public Rating Rating; }
         class Root { public Component Comp; public Kind? Kind; }
@@ -24,7 +24,7 @@ namespace StormAdvisor
         List<Type> rootTypes;
         readonly List<Root> roots = new List<Root>();
         List<Slot> slots = new List<Slot>();
-        List<Box> texts = new List<Box>(), buttons = new List<Box>();
+        List<Box> texts = new List<Box>();
         Scorer scorer; string signature = "";
         float nextRoots, nextScan, nextContext, errorUntil;
         Kind kind; bool active; string message;
@@ -171,7 +171,6 @@ namespace StormAdvisor
             Rating.Compare(slots.Select(s => s.Rating).ToList());
             active = slots.Count > 0;
             texts = active ? TextBoxes(from.Comp) : new List<Box>();
-            buttons = active ? ButtonBoxes(from.Comp) : new List<Box>();
         }
 
         void LoadOverrides()
@@ -272,16 +271,6 @@ namespace StormAdvisor
             return l;
         }
 
-        static List<Box> ButtonBoxes(Component root)
-        {
-            var l = new List<Box>();
-            foreach (var c in root.GetComponentsInChildren<MonoBehaviour>(false))
-            {
-                Box b; if (c != null && Refl.IsKind(c, "Selectable") && ScreenBox(c.transform as RectTransform, out b)) l.Add(b);
-            }
-            return l;
-        }
-
         static float Area(RectTransform r) { return Mathf.Abs(r.rect.width * r.rect.height); }
 
         static readonly Vector3[] corners = new Vector3[4];
@@ -362,11 +351,10 @@ namespace StormAdvisor
             {
                 var boxes = new List<KeyValuePair<Slot, Box>>();
                 foreach (var s in slots) { Box b; if (ScreenBox(s.Rect, out b)) boxes.Add(new KeyValuePair<Slot, Box>(s, b)); else needPanel = true; }
-                var spots = Layout.Place(boxes.Select(x => x.Value).ToList(), 46 * k, Screen.width, Screen.height, texts, buttons);
+                var spots = Layout.Place(boxes.Select(x => x.Value).ToList(), 46 * k, Screen.width, Screen.height, texts);
                 for (int i = 0; i < spots.Length; i++)
                 {
-                    if (spots[i] == null) { needPanel = true; continue; }
-                    var r = boxes[i].Key.Rating; Badge(spots[i].Value, r, r.Score >= top);
+                    var r = boxes[i].Key.Rating; Badge(spots[i], r, r.Score >= top);
                 }
             }
             if (needPanel) Panel(k, top);
@@ -407,7 +395,6 @@ namespace StormAdvisor
                 Func<Box, string> str = b => string.Format("x={0:0} y={1:0} l={2:0} h={3:0}", b.X, b.Y, b.W, b.H);
                 foreach (var s in slots) { Box b; sb.AppendLine("carte " + (s.Rect == null ? "NON TROUVÉE" : s.Rect.name + " " + (ScreenBox(s.Rect, out b) ? str(b) : "hors écran"))); }
                 foreach (var b in texts) sb.AppendLine("texte " + str(b));
-                foreach (var b in buttons) sb.AppendLine("bouton " + str(b));
             });
             part("Fenêtres ouvertes", () =>
             {
