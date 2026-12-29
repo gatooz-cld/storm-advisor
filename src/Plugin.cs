@@ -15,7 +15,7 @@ namespace StormAdvisor
     [BepInPlugin("gatooz.stormadvisor", "Storm Advisor", Version)]
     public class Plugin : BaseUnityPlugin
     {
-        public const string Version = "0.4.4";
+        public const string Version = "0.5.0";
 
         class Slot { public object Option; public RectTransform Rect; public Rating Rating; }
         class Root { public Component Comp; public Kind? Kind; public bool Shown; public float ShownAt, NextLook; }
@@ -210,7 +210,7 @@ namespace StormAdvisor
             {
                 if (sig != signature) game.ClearLabels();
                 scorer = new Scorer(game.ReadContext());
-                nextContext = now + 10; signature = sig;
+                nextContext = now + 30; signature = sig;
             }
             foreach (var s in found) s.Rating = game.Rate(s.Option, kind, scorer);
             slots = found.Where(s => s.Rating != null).ToList();
@@ -428,6 +428,7 @@ namespace StormAdvisor
         }
 
         // ------------------------------------------------------------------ Diagnostic
+        static string TypeName(Type t) { return !t.IsGenericType ? t.Name : t.Name.Split('`')[0] + "<" + string.Join(",", t.GetGenericArguments().Select(TypeName).ToArray()) + ">"; }
         void Diagnostic()
         {
             var sb = new StringBuilder();
@@ -457,6 +458,23 @@ namespace StormAdvisor
                         foreach (var g in c.GetComponentsInChildren<MonoBehaviour>(false).Where(m => m != null && Refl.IsGame(m.GetType())).GroupBy(m => m.GetType()))
                             sb.AppendLine("    " + g.Key.Name + " ×" + g.Count() + " { " + string.Join(", ", Refl.Fields(g.Key).Select(f => f.FieldType.Name + " " + f.Name).ToArray()) + " }");
                     }
+            });
+            part("Objectifs lus", () => { foreach (var o in game.LastObjectives.Keys) sb.AppendLine(o); });
+            part("Services", () => { foreach (var hub in new[] { "GameMB", "MB", "WorldMB" }) { var t = Refl.FindType(hub); if (t != null) sb.AppendLine(hub + " : " + string.Join(", ", Refl.Statics(t, new Regex("Service$")).Select(x => x.Key + "=" + (x.Value == null ? "-" : x.Value.GetType().Name)).ToArray())); } });
+            Func<Type, string> desc = t => t.FullName + " { " + string.Join(", ", Refl.Fields(t).Select(f => TypeName(f.FieldType) + " " + f.Name).ToArray()) + " }";
+            part("Types de carte et d'objectifs", () =>
+            {
+                foreach (var t in Refl.GameTypes.Where(t => !t.IsEnum && !t.Name.Contains("<") && (Regex.IsMatch(t.Name, "^(Glade|GladeState|GladesService|Deposits?(State|Service)|ResourceDeposit(State|Model)?|Lake(State|Model|sService)?|Ore(State|Model|Service)?|Grass(Service|State)?|GrassState|House(State|Model)?|MapState|WorldState|OrderLogicsSet)$") || t.Name.EndsWith("Logic") && t.Namespace.Contains("Orders")))) sb.AppendLine(desc(t));
+                foreach (var t in Refl.GameTypes.Where(t => Regex.IsMatch(t.Name, "^(ReputationService|House)$"))) sb.AppendLine(t.Name + " méthodes : " + string.Join(", ", t.GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public).Where(m => m.GetParameters().Length == 0 && (m.ReturnType == typeof(int) || m.ReturnType == typeof(float))).Select(m => m.Name).Distinct().ToArray()));
+            });
+            if (!game.InGame) part("Carte du monde et préparation", () =>
+            {
+                foreach (var g in Resources.FindObjectsOfTypeAll<MonoBehaviour>().Where(m => m != null && m.gameObject.scene.IsValid() && m.isActiveAndEnabled && Refl.IsGame(m.GetType()) && Regex.IsMatch(m.GetType().FullName, "World|Embark|Caravan")).GroupBy(m => m.GetType()))
+                {
+                    Box b; var boxes = g.Where(m => m.transform is RectTransform && ScreenBox((RectTransform)m.transform, out b)).Take(12).Select(m => { Box q; ScreenBox((RectTransform)m.transform, out q); return string.Format("{0:0},{1:0} {2:0}x{3:0}", q.X, q.Y, q.W, q.H); }).ToArray();
+                    sb.AppendLine("×" + g.Count() + " " + desc(g.Key) + (boxes.Length > 0 ? " @ " + string.Join(" | ", boxes) : ""));
+                }
+                foreach (var t in Refl.GameTypes.Where(t => !typeof(Component).IsAssignableFrom(t) && !t.IsInterface && !t.Name.Contains("<") && Regex.IsMatch(t.Name, "^(WorldFieldState|Embark.*(State|Model|Service)|Caravan.*(State|Model)?|BiomeModel|WorldMapService|WorldEmbarkService|WorldModifier.*|ConditionsState)$"))) sb.AppendLine(desc(t));
             });
             part("Types utiles", () =>
             {

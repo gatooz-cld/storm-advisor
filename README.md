@@ -35,14 +35,19 @@ Tu n'es pas d'accord avec une note ? Ajoute une ligne `Nom = S` dans `BepInEx\co
 
 À chaque lancement, le mod regarde s'il existe une version plus récente sur GitHub, vérifie son empreinte, l'installe et t'affiche un message. Elle devient active au lancement suivant. Pour désactiver : `Automatique = false` dans `BepInEx\config\gatooz.stormadvisor.cfg`. r2modman peut continuer d'afficher l'ancien numéro de version.
 
+## Ce que le mod regarde dans ta partie
+
+Espèces et besoins, stocks, bâtiments et plans, année, hostilité, impatience, réputation (proche de la victoire, il favorise ce qui rapporte tout de suite), objectifs des quêtes, places de logement, gisements et terre fertile. Les clairières non découvertes sont ignorées : le mod ne révèle jamais leur contenu. Une information illisible ne change pas la note.
+
 ## Comment les notes sont calculées
+
+Ce sont des conseils, pas des statistiques de victoire.
 
 - **Piliers** : une note de base (deux tier lists de la communauté, complétées par des notes estimées pour les piliers absents de ces listes), corrigée selon tes espèces, ta production, tes bâtiments, l'année, l'hostilité, l'impatience et ce que tu perdrais.
 - **Plans** : besoins de tes espèces, ce que tu produis déjà, ingrédients disponibles, étoiles des recettes, spécialités.
 - **Ordres** : valeur des récompenses, et faisabilité avec tes stocks et ta production.
 - **Nouveaux venus** : nombre, besoins déjà couverts, métiers utiles, produits apportés.
 
-Ce sont des conseils, pas des statistiques de victoire. Le mod ne voit pas la terre fertile ni les gisements : à toi d'en tenir compte.
 
 ## Limites connues
 

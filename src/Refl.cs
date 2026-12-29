@@ -120,6 +120,37 @@ namespace StormAdvisor
             return null;
         }
 
+        /// <summary>Nombre lu dans un membre sans argument dont le nom correspond : propriété, champ ou méthode « Get… » (lecture seule).</summary>
+        public static float? NumLike(object o, string pattern)
+        {
+            if (o == null) return null;
+            var k = new KeyValuePair<Type, string>(o.GetType(), "?" + pattern); MemberInfo[] all;
+            if (!like.TryGetValue(k, out all))
+            {
+                var l = new List<MemberInfo>(); var rx = new Regex(pattern, RegexOptions.IgnoreCase);
+                for (var x = o.GetType(); !IsEngine(x); x = x.BaseType)
+                    l.AddRange(x.GetMembers(Inst).Where(m => rx.IsMatch(m.Name) && !m.Name.StartsWith("<") && (
+                        m is PropertyInfo && ((PropertyInfo)m).CanRead && ((PropertyInfo)m).GetIndexParameters().Length == 0 || m is FieldInfo ||
+                        m is MethodInfo && m.Name.StartsWith("Get") && ((MethodInfo)m).GetParameters().Length == 0 && !((MethodInfo)m).IsGenericMethod && (((MethodInfo)m).ReturnType == typeof(int) || ((MethodInfo)m).ReturnType == typeof(float)))));
+                like[k] = all = l.ToArray();
+            }
+            foreach (var m in all)
+            {
+                object v; try { var mi = m as MethodInfo; v = mi != null ? mi.Invoke(o, null) : Read(m, o); } catch { continue; }
+                var n = Num(v); if (n.HasValue) return n;
+            }
+            return null;
+        }
+        static readonly Dictionary<KeyValuePair<Type, string>, MemberInfo[]> like = new Dictionary<KeyValuePair<Type, string>, MemberInfo[]>();
+
+        /// <summary>Services statiques d'un type dont le nom correspond.</summary>
+        public static IEnumerable<KeyValuePair<string, object>> Statics(Type t, Regex name)
+        {
+            for (var x = t; x != null && x != typeof(object) && IsGame(x); x = x.BaseType)
+                foreach (var p in x.GetProperties(Stat | BindingFlags.DeclaredOnly))
+                    if (name.IsMatch(p.Name) && p.GetIndexParameters().Length == 0) yield return new KeyValuePair<string, object>(p.Name, Read(p, null));
+        }
+
         public static float? Num(object v)
         {
             for (int i = 0; i < 3 && v != null; i++)

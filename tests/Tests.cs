@@ -88,6 +88,34 @@ static class T
         Ok(gr.ReadContext().Fulfilled["Human"]["Any Housing"] == 0.75f, "lecture de needsfulfilled");
         town.Goods["[Food Raw] Meat"] = 11; Facts Gp(int b, params (string, int)[] g) { var x = new Facts(); x.Races["Beaver"] = b; x.Races["Lizard"] = 1; x.Races["Foxes"] = 1; foreach (var (n1, a1) in g) x.Goods[n1] = a1; return x; }
         foreach (var x in new[] { new Scorer(town).Newcomers(Gp(1, ("[Mat Raw] Stone", 25))), new Scorer(town).Newcomers(Gp(2, ("[Mat Processed] Planks", 4), ("[Food Raw] Vegetables", 5), ("[Mat Processed] Pipe", 1))) }) Console.WriteLine($"  GROUPE {x.Score:0.0} {x.Reasons(9)}");
+        // Réputation, carte découverte, logements
+        GameMB.Rep.Reputation.Value = 12; GameMB.Rep.ReputationPenalty.Value = 3;
+        Vec V(int x, int y) => new Vec { x = x, y = y }; ResourceDepositModel Dm(string n0, string g) => new ResourceDepositModel { name = n0, production = new GoodRef { good = G(g), amount = 1 } };
+        GameMB.Gl.Glades.Add(new Eremite.Services.GladeState { wasDiscovered = true, fields = new() { V(1, 1), V(1, 2), V(1, 3) } }); GameMB.Gl.Glades.Add(new Eremite.Services.GladeState { fields = new() { V(9, 1), V(9, 2) } });
+        void Dp(int i, string n0, string g, Vec v) => GameMB.Dep.Deposits[i] = new Eremite.Services.ResourceDeposit { Model = Dm(n0, g), State = new Eremite.Services.DepositState { field = v } };
+        Dp(1, "Node Roots - Small", "Roots", V(1, 1)); Dp(2, "Node Roots - Big", "Roots", V(1, 2)); Dp(3, "Node Meat - Big", "Meat", V(9, 1));
+        for (int i = 0; i < 30; i++) GameMB.Gr.Fields.Add(V(20, i)); GameMB.Gr.Fields.Add(V(9, 2));
+        set.Buildings.First(x => x.name == "Cookhouse").housingPlaces = 0; var hut = new BuildingModel { name = "Big Shelter", housingPlaces = 6 }; GameMB.B.Buildings[99] = new Eremite.Services.Building { BuildingModel = hut };
+        var cm = gr.ReadContext(); foreach (var x in gr.Notes.Where(x => x.StartsWith("Carte") || x.StartsWith("Rép") || x.StartsWith("Places"))) Console.WriteLine("  " + x);
+        Ok(cm.Reputation == 12 && cm.ReputationGoal == 16 && cm.ImpatienceMax == 14 && cm.Late > 0.6f && cm.Danger == 0, "réputation " + cm.Reputation + "/" + cm.ReputationGoal);
+        Ok(cm.MapKnown.SetEquals(new[] { "Deposit", "Grass" }) && cm.FertileSoil == 30, "terre fertile hors clairières fermées : " + cm.FertileSoil);
+        Ok(cm.Nodes["[Food Raw] Roots"][0] == 1 && cm.Nodes["[Food Raw] Roots"][1] == 1 && !cm.Nodes.ContainsKey("[Food Raw] Meat"), "une clairière fermée ne révèle rien");
+        Ok(cm.Homes == 6, "places : " + cm.Homes);
+        var keep = GameMB.Gl.Glades.ToList(); GameMB.Gl.Glades.Clear(); Ok(gr.ReadContext().MapKnown.Count == 0, "clairières illisibles : carte ignorée"); GameMB.Gl.Glades.AddRange(keep);
+        Ctx City(Action<Ctx> a = null) { var x = new Ctx { Year = 4, Hostility = 1, GoodsKnown = true, BuildingsKnown = true }; x.Races["Beaver"] = 6; x.Races["Lizard"] = 6; x.Built["Crude Workstation"] = 1; x.Built["Trading Post"] = 1; x.Goods["[Food Raw] Meat"] = 80; a?.Invoke(x); return x; }
+        float Bd(string b, Action<Ctx> a = null) => new Scorer(City(a)).Building(b).Score;
+        Ok(Bd("Forager's Camp", x => { x.MapKnown.Add("Deposit"); x.Nodes["[Food Raw] Roots"] = new[] { 1, 2 }; }) > Bd("Forager's Camp") && Bd("Forager's Camp", x => x.MapKnown.Add("Deposit")) < Bd("Forager's Camp"), "camp : gisements > inconnu > aucun");
+        Ok(Bd("SmallFarm", x => { x.MapKnown.Add("Grass"); x.FertileSoil = 40; }) > Bd("SmallFarm", x => x.MapKnown.Add("Grass")) + 20, "ferme : terre fertile");
+        Action<Ctx> late = x => { x.Reputation = 16; x.ReputationGoal = 18; }, danger = x => { x.Impatience = 12; x.ImpatienceMax = 14; };
+        Ok(Bd("Smelter", late) < Bd("Smelter") && Bd("SmallFarm", late) < Bd("SmallFarm"), "victoire proche : moins d'investissement");
+        var sc = Db.Effects.Values.First(e => e.Conds.Contains("scale") && e.Base > 50); Ok(new Scorer(City(late)).Effect(sc.Name, null, null).Score < new Scorer(City()).Effect(sc.Name, null, null).Score, "victoire proche : pilier qui s'accumule");
+        float Od(string t, Action<Ctx> a = null) => new Scorer(City(a)).Order(new Facts(), new Rating[0], null, false, t).Score;
+        Ok(Od("I Clearing Glades") > Od("IV TO Forbidden Glade") + 15, "clairière simple > interdite"); Ok(Od("II Routes") > Od("II Routes", x => x.Year = 1), "routes : plus dur la première année");
+        Ok(Od("II Happy Foxes") < Od("I Clearing Glades") - 20, "moral d'une espèce absente"); Ok(Od("II Engines") < Od("II Engines", x => x.Built["Rain Catcher"] = 1), "eau de pluie");
+        Ok(Od("I Clearing Glades", late) > Od("I Clearing Glades") && Od("I Clearing Glades", danger) > Od("I Clearing Glades") && Od("IV TO Forbidden Glade", late) < Od("IV TO Forbidden Glade"), "faisable favorisé, risqué écarté en fin de partie");
+        Facts Two() { var x = new Facts(); x.Races["Beaver"] = 4; return x; }
+        Ok(new Scorer(City(x => x.Homes = 20)).Newcomers(Two()).Score > new Scorer(City(x => x.Homes = 12)).Newcomers(Two()).Score, "logements libres");
+        Console.WriteLine("  ORDRES " + string.Join(" · ", new[] { "I Clearing Glades", "II Routes", "II Dangerous Glades", "IV TO Forbidden Glade", "II Happy Beavers", "II Happy Foxes", "II Cysts", "II Engines", "II Paths", "II Beaver Population", "I TO Sold Amber", "III Farmfields" }.Select(x => x + " " + Od(x).ToString("0"))));
         // Départage
         var cmp = new[] { 54f, 48, 44, 41 }.Select(x => new Rating(x)).ToList(); Rating.Compare(cmp);
         Ok(string.Concat(cmp.Select(x => x.Grade)) == "BCCD" && string.Concat(cmp.Select(x => x.Rank)) == "1234", "départage : " + string.Concat(cmp.Select(x => x.Grade + x.Rank)));

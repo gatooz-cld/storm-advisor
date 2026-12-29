@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace StormAdvisor
 {
@@ -14,7 +15,18 @@ namespace StormAdvisor
         /// <summary>Espèce -> besoin (nom interne) -> part des habitants chez qui le jeu le compte comme rempli.</summary>
         public Dictionary<string, Dictionary<string, float>> Fulfilled = new Dictionary<string, Dictionary<string, float>>();
         public int? Year, Hostility;
-        public float? Impatience, ImpatienceMax;
+        public float? Impatience, ImpatienceMax, Reputation, ReputationGoal;
+        /// <summary>Places de logement construites (null = non lu).</summary>
+        public int? Homes;
+        /// <summary>Carte découverte : produit -> gisements petits et grands. Known dit quelles familles ont pu être lues (Deposit, Lake, Ore, Grass).</summary>
+        public Dictionary<string, int[]> Nodes = new Dictionary<string, int[]>();
+        public HashSet<string> MapKnown = new HashSet<string>();
+        public int FertileSoil;
+        static float Ramp(float x, float from, float to) { return Math.Max(0, Math.Min(1, (x - from) / (to - from))); }
+        /// <summary>0 = loin de la victoire, 1 = tout près (réputation).</summary>
+        public float Late { get { return Reputation.HasValue ? Ramp(Reputation.Value / Math.Max(1, ReputationGoal ?? 18), 0.5f, 0.85f) : 0; } }
+        /// <summary>0 = tranquille, 1 = la Reine est presque à bout (impatience).</summary>
+        public float Danger { get { return Impatience.HasValue ? Ramp(Impatience.Value / Math.Max(1, ImpatienceMax ?? 14), 0.45f, 0.8f) : 0; } }
         public bool GoodsKnown, BuildingsKnown;
         /// <summary>Nom interne -> nom dans la langue du jeu.</summary>
         public Func<string, string> Label = n => n;
@@ -235,6 +247,9 @@ namespace StormAdvisor
                     case "death": r.Add(-4, "demande des pertes d'habitants"); break;
                 }
             }
+            if (scale && c.Late > 0) r.Add(-14 * c.Late, "s'accumule, mais tu es proche de la victoire");
+            else if (!scale && c.Late > 0 && e.Conds.Any(x => x.StartsWith("gain:"))) r.Add(4 * c.Late, "utile tout de suite, victoire proche");
+            if (c.Danger > 0 && e.Conds.Any(x => x == "hostility")) r.Add(5 * c.Danger, "calme la partie, l'impatience monte");
             if (scale && c.Year.HasValue)
             {
                 if (c.Year <= 2) r.Add(5, "s'accumule : idéal tôt");
@@ -295,8 +310,36 @@ namespace StormAdvisor
             }
             if (farm) { r.Add(6, "source renouvelable (terre fertile requise)"); if (KnowsBuildings && FarmB.Count(c.Owns) >= 2) r.Add(-9, "tu as déjà plusieurs fermes"); }
             if (camp) r.Add(3, "gros gisements exploitables");
+            Map(b, r, farm, camp);
+            if (c.Late > 0)
+            {
+                bool ready = b.Recipes.Any(x => x.Slots.Count > 0 && x.Slots.All(s => s.Any(Available)));
+                r.Add((ready ? -4 : -14) * c.Late, ready ? "victoire proche : peu de temps pour l'amortir" : "victoire proche : trop long à mettre en route");
+            }
             if (name == "Rainpunk Foundry" || name == "Finesmith") r.Add(8, "bâtiment rare et rentable");
             return r.Clamp();
+        }
+
+        /// <summary>Ce que la carte découverte permet vraiment à ce bâtiment.</summary>
+        void Map(BuildingInfo b, Rating r, bool farm, bool camp)
+        {
+            float soft = c.Year <= 1 ? 0.6f : 1;   // en début de partie, presque tout reste à découvrir
+            if (farm && b.Kind == "Farm" && c.MapKnown.Contains("Grass"))
+            {
+                if (c.FertileSoil < 8) r.Add(-20 * soft, c.FertileSoil == 0 ? "aucune terre fertile découverte" : "très peu de terre fertile (" + c.FertileSoil + " cases)");
+                else r.Add(Math.Min(9, c.FertileSoil / 5f), c.FertileSoil + " cases de terre fertile");
+            }
+            string kind = b.Kind == "FishingHut" ? "Lake" : b.Kind == "GathererHut" ? "Deposit" : b.Kind == "Mine" ? "Ore" : null;
+            if (kind == null || !c.MapKnown.Contains(kind)) return;
+            bool small = b.Name.StartsWith("Primitive");
+            int n = 0; string best = null; int bn = 0;
+            foreach (var g in b.Recipes.Select(x => x.Good).Distinct())
+            {
+                int[] v; if (!c.Nodes.TryGetValue(g, out v)) continue;
+                int k = v[0] + (small ? 0 : v[1] * 2); n += k; if (k > bn) { bn = k; best = g; }
+            }
+            if (n == 0) r.Add(-24 * soft, "aucun gisement découvert pour lui");
+            else r.Add(Math.Min(15, 2 + 2.2f * n), "gisements découverts : " + L(best));
         }
 
         Rating Institution(BuildingInfo b, Rating r)
@@ -317,7 +360,8 @@ namespace StormAdvisor
                 if (KnowsBuildings && c.Owned().Any(o => o.Services.Contains(s))) { r.Add(v * 0.8f, null); continue; }
                 bool prod = CanProduce(good) || c.Stock(good) > 20;
                 r.Add(8 + v * (prod ? 5f : 2.3f), (prod ? "service prêt pour les " : "service voulu par les ") + string.Join(", ", who.ToArray()));
-                if (!prod && KnowsBuildings) r.Add(-4, "il faudra produire : " + L(good));
+                if (!prod && KnowsBuildings) r.Add(-4 - 10 * c.Late, "il faudra produire : " + L(good));
+                if (prod && c.Late > 0) r.Add(6 * c.Late, "moral tout de suite, donc de la réputation");
             }
             if (!any && c.Races.Count > 0) r.Add(-10, "aucun service utile à tes espèces");
             if (c.Year.HasValue && c.Year <= 1) r.Add(-7, "un peu tôt pour un service");
@@ -326,7 +370,7 @@ namespace StormAdvisor
         }
 
         // ---------------------------------------------------------------- Ordres (quêtes)
-        public Rating Order(Facts goal, IEnumerable<Rating> rewards, Facts rewardGoods, bool timed)
+        public Rating Order(Facts goal, IEnumerable<Rating> rewards, Facts rewardGoods, bool timed, string objective = null)
         {
             var r = new Rating(56); bool impossible = false;
             var list = rewards.OrderByDescending(x => x.Score).ToList();
@@ -360,9 +404,52 @@ namespace StormAdvisor
                 foreach (var b in goal.Buildings.Take(4))
                     if (KnowsBuildings && Db.Buildings.ContainsKey(b)) { if (c.Owns(b)) r.Add(7, "tu as : " + L(b)); else r.Add(-24, "plan manquant : " + L(b)); }
             }
-            if (timed) r.Add(-7, "limite de temps");
+            float before = r.Score;
+            Objective(objective ?? "", goal, r);
+            r.Score = Math.Max(before - 18, Math.Min(before + 12, r.Score));   // plusieurs règles peuvent viser le même objectif
+            if (timed || Regex.IsMatch(objective ?? "", @"\bTO\b")) r.Add(-7, "limite de temps");
+            float push = Math.Max(c.Late, c.Danger);
+            if (push > 0 && !impossible)
+            {
+                bool hard = r.Why.Any(w => w.Key <= -10);
+                r.Add((hard ? -8 : 8) * push, hard ? "trop long vu ta partie" : c.Late >= c.Danger ? "faisable : te rapproche de la victoire" : "faisable : fait baisser l'impatience");
+            }
             if (impossible) r.Score = Math.Min(r.Score, 10);
             return r.Clamp();
+        }
+
+        /// <summary>
+        /// Objectifs qui ne sont ni un produit, ni un bâtiment, ni une espèce. Le texte réunit le nom interne de l'ordre
+        /// (ex. « I Multiply Routes », « IV TO Forbidden Glade ») et le type de ses objectifs.
+        /// </summary>
+        void Objective(string t, Facts goal, Rating r)
+        {
+            Func<string, bool> has = p => Regex.IsMatch(t, p, RegexOptions.IgnoreCase);
+            Func<string, bool> built = p => c.Built.Keys.Any(b => Regex.IsMatch(b, p));
+            if (has("Forbidden|Frobidden")) r.Add(-11, "clairière interdite : très risqué");
+            else if (has("Dangerous.*Glade|Glade.*Dangerous")) r.Add(c.Hostility >= 3 ? -9 : -4, "clairière dangereuse" + (c.Hostility >= 3 ? ", hostilité déjà haute" : ""));
+            else if (has("Glade")) r.Add(c.Hostility >= 4 ? -5 : 5, c.Hostility >= 4 ? "ouvrir des clairières monte encore l'hostilité" : "ouvrir des clairières : tu le feras de toute façon");
+            if (has("Route")) r.Add(c.Year <= 1 ? -5 : 4, c.Year <= 1 ? "routes commerciales : lent en début de partie" : "routes commerciales : faisable à ce stade");
+            else if (has("Trader|Sold|Peddler|Merchant|Transaction|Trading Master")) { if (KnowsBuildings) { bool tp = built("Trading Post"); r.Add(tp ? 5 : -9, tp ? "tu as un comptoir commercial" : "il te faut un comptoir commercial"); } }
+            if (has("Cyst|Blight|Pyro|Purge")) { bool p = built("Blight Post"); r.Add(p ? 2 : -9, p ? "tu as un poste de lutte contre la rouille" : "rouille : tu n'as pas le bâtiment pour la gérer"); }
+            if (has("Engine|Rainwater|Use .*Water|Water Used|Pump")) { bool p = built("Rain Catcher|Water Extractor|Pump"); if (KnowsBuildings) r.Add(p ? 4 : -10, p ? "tu récoltes l'eau de pluie" : "pas encore d'eau de pluie"); }
+            if (has("Relic|Ruins|Caches|Chest|Archaeology|Rep from Events")) { bool tools = c.Stock("[Tools] Simple Tools") >= 8; r.Add(tools ? 4 : -4, tools ? "tu as des outils pour les événements" : "événements : il faudra des outils"); }
+            if (has("Farmfield|Farm Life|Focus on Farming") && KnowsBuildings) { bool f = FarmB.Any(c.Owns); r.Add(f ? 5 : -16, f ? "tu as des fermes" : "tu n'as pas de ferme"); }
+            if (has(@"Houses|Homes|Shelters|Paths|Roads|Cut Trees|Camps\b")) r.Add(5, "construction simple");
+            if (has("Sacrific")) r.Add(FuelStock() > 80 ? 3 : -6, FuelStock() > 80 ? "assez de combustible à sacrifier" : "sacrifices : peu de combustible");
+            if (has("Majority|Population|Relatives|Influx")) r.Add(-4, "dépend des prochains arrivants");
+            if (has("Resolve|Happy") && c.Races.Count > 0 && KnowsBuildings)
+            {
+                var who = c.Races.Keys.Where(x => Db.Races.ContainsKey(x) && has(Db.Races[x].Species.Substring(0, 3) + @"[a-z]*")).ToList();
+                if (goal != null) who.AddRange(goal.Races.Keys.Where(x => c.Races.ContainsKey(x)));
+                if (who.Count == 0 && !Db.Races.Values.Any(x => has(x.Species.Substring(0, 3) + "[a-z]*(s|ies| Resolve)"))) who = c.Races.Keys.Where(Db.Races.ContainsKey).ToList();
+                if (who.Count > 0)
+                {
+                    var best = who.Distinct().Select(x => { int m, n; float p; Coverage(Db.Races[x], out m, out n, out p); return new { R = Db.Races[x], m, n, p }; }).OrderByDescending(x => x.p).First();
+                    r.Add(best.p >= 0.5f ? 7 : best.p >= 0.3f ? -2 : -11, string.Format("moral des {0} : {1} besoins sur {2}", best.R.Label, best.m, best.n));
+                }
+                else if (goal == null || goal.Races.Count == 0) r.Add(-30, "moral d'une espèce que tu n'as pas");
+            }
         }
 
         // ---------------------------------------------------------------- Nouveaux venus
@@ -412,6 +499,13 @@ namespace StormAdvisor
                 gv += v; if (v > bv) { bv = v; bn = x.Key; }
             }
             if (bn != null) r.Add(Math.Min(16, gv * 0.55f), string.Format("apporte {0} {1}", g.Goods[bn], L(bn)));
+            if (c.Homes.HasValue && total > 0)
+            {
+                int free = Math.Max(0, c.Homes.Value - c.Population), over = total - free;
+                if (over > 0) r.Add(-Math.Min(9, 1.6f * over), string.Format("{0} place{1} libre{1} pour {2} arrivants", free, free > 1 ? "s" : "", total));
+                else r.Add(3, "assez de logements libres");
+            }
+            if (c.Late > 0 && total > 0) r.Add(-1.2f * total * c.Late, "victoire proche : moins de temps pour en profiter");
             if (c.GoodsKnown && c.Population > 0 && FoodStock() < c.Population * 3) r.Add(-Math.Min(10, 1.8f * total), "ta nourriture est basse");
             return r.Clamp();
         }

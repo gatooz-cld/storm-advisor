@@ -14,6 +14,7 @@ namespace StormAdvisor
     {
         static readonly string[] Hubs = { "GameMB", "Serviceable", "SO", "MB", "GameServices" };
         Dictionary<string, object> effects, buildings, goods, orders, races;
+        public readonly Dictionary<string, int> LastObjectives = new Dictionary<string, int>();   // pour le diagnostic
         public readonly List<string> Notes = new List<string>();
 
         public object Svc(string name)
@@ -109,9 +110,104 @@ namespace StormAdvisor
             if (h.HasValue) c.Hostility = (int)h.Value;
             var rs = Svc("ReputationService"); var rst = Refl.Get(state, "Reputation", "reputation");
             c.Impatience = Refl.Num(Refl.Get(rs, "ReputationPenalty", "reputationPenalty", "Penalty")) ?? Refl.Num(Refl.Get(rst, "reputationPenalty", "penalty", "ReputationPenalty"));
+            // Objectifs de victoire et de défaite : noms voisins acceptés, sinon les valeurs usuelles (18 et 14).
+            c.Reputation = Refl.Num(Refl.Get(rs, "Reputation")) ?? Refl.Num(Refl.Get(rst, "reputation"));
+            c.ReputationGoal = Refl.NumLike(rs, "Reputation.*To(Win|Finish)|Reputation(Goal|Target)|^GetMaxReputation$");
+            c.ImpatienceMax = Refl.NumLike(rs, "Penalty.*To(Lose|Loose|Fail)|Max.*Penalty");
+            if (!(c.ReputationGoal >= 5)) c.ReputationGoal = null; if (!(c.ImpatienceMax >= 5)) c.ImpatienceMax = null;
+            Notes.Add(string.Format("Réputation {0}/{1}, impatience max {2}", c.Reputation.HasValue ? c.Reputation.ToString() : "?", c.ReputationGoal.HasValue ? c.ReputationGoal.ToString() : "? (18 supposé)", c.ImpatienceMax.HasValue ? c.ImpatienceMax.ToString() : "? (14 supposé)"));
+            ReadHomes(c, list); Notes.Add("Places de logement : " + (c.Homes.HasValue ? c.Homes.ToString() : "NON LUES"));
+            try { ReadMap(c, state); } catch (Exception e) { c.MapKnown.Clear(); c.Nodes.Clear(); Notes.Add("Carte : erreur " + e.Message); }
+            Notes.Add("Carte découverte : " + (c.MapKnown.Count == 0 ? "NON LUE" : string.Join("+", c.MapKnown.ToArray()) + " ; terre fertile " + c.FertileSoil + " ; " + string.Join(", ", c.Nodes.Select(x => x.Key + " " + x.Value[0] + " petits " + x.Value[1] + " grands").ToArray())));
             Notes.Add(string.Format("Année {0}, hostilité {1}, impatience {2}", c.Year.HasValue ? c.Year.ToString() : "?", c.Hostility.HasValue ? c.Hostility.ToString() : "?", c.Impatience.HasValue ? c.Impatience.ToString() : "?"));
             return c;
         }
+
+        void ReadHomes(Ctx c, object buildings)
+        {
+            int total = 0; bool any = false;
+            foreach (var b in Refl.Items(buildings))
+            {
+                var model = Refl.Get(b, "BuildingModel", "Model", "model"); var places = Refl.Num(Refl.Get(model, "housingPlaces"));
+                if (!places.HasValue || places <= 0) continue;
+                any = true;
+                if (Equals(Refl.Get(Refl.Get(b, "BuildingState", "state", "State"), "finished", "isFinished"), false)) continue;   // chantier
+                var live = Refl.NumLike(b, "^Get.*(Housing|Max|All).*Places$");   // améliorations comprises, si lisible
+                total += (int)Math.Max(places.Value, live ?? 0);
+            }
+            // Aucune maison trouvée : c'est un vrai zéro seulement si le jeu expose bien ce champ.
+            if (any || Buildings.Values.Any(m => Refl.Get(m, "housingPlaces") != null)) c.Homes = total;
+        }
+
+        // ------------------------------------------------------------------ Carte
+        static string Cell(object v)
+        {
+            if (v == null || v is string) return null;
+            var x = Refl.Num(Refl.Get(v, "x")); var y = Refl.Num(Refl.Get(v, "y")); return x.HasValue && y.HasValue ? (int)x.Value + ":" + (int)y.Value : null;
+        }
+        static string CellOf(object o)
+        {
+            foreach (var h in new[] { o, Refl.Get(o, "State", "state") }) { var c = Cell(Refl.Get(h, "Field", "field")); if (c != null) return c; }
+            return Cell(o);
+        }
+        static IEnumerable<object> Members(object svc)
+        {
+            if (svc == null) yield break;
+            foreach (var f in Refl.Fields(svc.GetType()))
+            {
+                var v = SafeGet(f, svc); var d = v as IDictionary;
+                if (d != null) { foreach (var x in Refl.Items(d)) yield return x; if (d.Count > 0 && !Refl.Items(d).Any(x => CellOf(x) != null)) foreach (var x in d.Keys.Cast<object>().ToList()) yield return x; }
+                else if (v is IEnumerable && !(v is string)) foreach (var x in Refl.Items(v)) yield return x;
+            }
+        }
+
+        /// <summary>
+        /// Gisements, étangs, filons et terre fertile des zones DÉCOUVERTES seulement. Sans la liste des clairières et de leur
+        /// état, on ne lit rien : le mod ne doit jamais trahir le contenu d'une clairière fermée.
+        /// </summary>
+        void ReadMap(Ctx c, object state)
+        {
+            var hidden = new HashSet<string>(); int glades = 0;
+            foreach (var host in new[] { Refl.Get(state, "Glades", "glades"), Svc("GladesService"), Refl.Get(state, "World", "Map") })
+            {
+                if (glades > 0) break;
+                var items = host is IEnumerable ? Refl.Items(host) : Members(host);
+                foreach (var g in items.Take(500))
+                {
+                    var st = Refl.Get(g, "wasDiscovered", "isDiscovered", "discovered") != null ? g : Refl.Get(g, "State", "state");
+                    var seen = Refl.Get(st, "wasDiscovered", "isDiscovered", "discovered"); if (!(seen is bool)) continue;
+                    var cells = Refl.Items(Refl.Get(st, "fields", "Fields")).Select(Cell).Where(x => x != null).ToList(); if (cells.Count == 0) continue;
+                    glades++; if (!(bool)seen) hidden.UnionWith(cells);
+                }
+            }
+            if (glades == 0) return;
+            foreach (var kv in Refl.Statics(Refl.FindType("GameMB"), new Regex("Deposit|Ore(s)?Service|Lake|Grass|Fertile")))
+            {
+                string kind = Regex.IsMatch(kv.Key, "Deposit") ? "Deposit" : kv.Key.Contains("Lake") ? "Lake" : kv.Key.Contains("Ore") ? "Ore" : "Grass";
+                var done = new HashSet<string>(); int seenNodes = 0, named = 0;
+                foreach (var o in Members(kv.Value))
+                {
+                    var cell = CellOf(o); if (cell == null) continue;
+                    c.MapKnown.Add(kind);
+                    if (hidden.Contains(cell) || !done.Add(cell)) continue;
+                    if (kind == "Grass") { c.FertileSoil++; continue; }
+                    seenNodes++;
+                    var model = Refl.Get(o, "Model", "model"); if (model is string) model = NodeModel((string)model); if (model == null) continue;
+                    var found = Refl.Scan(model, 3, null).Goods.Keys.ToList(); if (found.Count > 0) named++;
+                    bool big = Regex.IsMatch(Refl.NameOf(model) ?? "", "Big|Large|Infinite|Giant");
+                    foreach (var g in found) Node(c, g, big || kind == "Ore");
+                }
+                // Des gisements vus mais sans produit lisible : on ne sait rien, donc on ne pénalise rien.
+                if (seenNodes > 0 && named == 0) c.MapKnown.Remove(kind);
+            }
+        }
+        Dictionary<string, object> nodeModels;
+        object NodeModel(string name)
+        {
+            if (nodeModels == null) { nodeModels = new Dictionary<string, object>(); foreach (var l in new[] { "ResourcesDeposits", "Lakes", "Ore" }) foreach (var x in Index(Refl.Get(Settings, l))) nodeModels[x.Key] = x.Value; }
+            object m; return nodeModels.TryGetValue(name, out m) ? m : null;
+        }
+        static void Node(Ctx c, string good, bool big) { int[] v; if (!c.Nodes.TryGetValue(good, out v)) c.Nodes[good] = v = new int[2]; v[big ? 1 : 0]++; }
 
         static object SafeGet(FieldInfo f, object o) { try { return f.GetValue(o); } catch { return null; } }
 
@@ -288,7 +384,7 @@ namespace StormAdvisor
             if (model == null) return null;
 
             // Objectifs : un ordre peut avoir plusieurs variantes selon la difficulté (setIndex).
-            var goal = new Facts();
+            var goal = new Facts(); var objective = Refl.NameOf(model) ?? "";
             var idx = Refl.Num(Refl.Get(o, "setIndex"));
             foreach (var f in Refl.Fields(model.GetType()))
             {
@@ -297,6 +393,7 @@ namespace StormAdvisor
                 var items = Refl.Items(v).ToList();
                 if (idx.HasValue && items.Count > (int)idx.Value && Regex.IsMatch(f.Name, "sets?$", RegexOptions.IgnoreCase)) v = items[(int)idx.Value];
                 Merge(goal, Refl.Scan(new[] { v }, 6, null));
+                foreach (var l in Refl.Items(Refl.Get(v, "logics"))) objective += " | " + Regex.Replace(l.GetType().Name, "(?<=[a-z])(?=[A-Z])", " ");
             }
 
             var rewards = new List<Rating>(); var rg = new Facts();
@@ -311,7 +408,8 @@ namespace StormAdvisor
                 if (rewards.Count > 0 || rg.Goods.Count > 0) break;   // les récompenses de ce choix priment sur le modèle
             }
             var timed = Equals(Refl.Get(model, "canBeFailed", "isTimed"), true) || (Refl.Num(Refl.Get(model, "timeToFail")) ?? 0) > 0 && Equals(Refl.Get(model, "canBeFailed"), true);
-            var r = s.Order(goal, rewards, rg, timed);
+            var r = s.Order(goal, rewards, rg, timed, objective);
+            LastObjectives[objective] = 1;
             r.Title = Refl.Display(model);
             return r;
         }

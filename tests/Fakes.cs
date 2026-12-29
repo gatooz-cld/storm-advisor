@@ -6,7 +6,8 @@ namespace Eremite
     public class SO0 { public string name; public string Name => name; public LocaText displayName; }
     public class GameMB { protected static bool IsGameActive => true; protected static Services.StateService StateService = new(); protected static Services.CornerstonesService CornerstonesService = new();
         protected static Services.BuildingsService BuildingsService = new(); protected static Services.CalendarService CalendarService = new(); protected static Services.VillagersService VillagersService = new();
-        protected static Services.StorageService StorageService = new(); protected static Services.HostilityService HostilityService = new();
+        protected static Services.StorageService StorageService = new(); protected static Services.HostilityService HostilityService = new(); protected static Services.ReputationService ReputationService { get; } = new(); protected static Services.GladesService GladesService { get; } = new(); protected static Services.DepositsService DepositsService { get; } = new(); protected static Services.GrassService GrassService { get; } = new();
+        public static Services.ReputationService Rep => ReputationService; public static Services.GladesService Gl => GladesService; public static Services.DepositsService Dep => DepositsService; public static Services.GrassService Gr => GrassService;
         public static Services.StateService S => StateService; public static Services.CornerstonesService C => CornerstonesService; public static Services.BuildingsService B => BuildingsService;
         public static Services.VillagersService V => VillagersService; public static Services.StorageService St => StorageService; public static Services.CalendarService Cal => CalendarService; public static Services.HostilityService H => HostilityService; }
     public class MB { protected static Model.Settings Settings = new(); public static Model.Settings Set => Settings; }
@@ -14,7 +15,7 @@ namespace Eremite
 namespace Eremite.Model
 {
     public class Settings { public EffectModel[] effects; public BuildingModel[] Buildings; public GoodModel[] Goods; public Orders.OrderModel[] orders; public RaceModel[] Races; }
-    public class GoodModel : SO0 { } public class RaceModel : SO0 { } public class BuildingModel : SO0 { }
+    public class GoodModel : SO0 { } public class RaceModel : SO0 { } public class BuildingModel : SO0 { public int housingPlaces; } public class ResourceDepositModel : SO0 { public GoodRef production; } public struct Vec { public int x { get; set; } public int y { get; set; } }
     public class EffectModel : SO0 { public string rarity = "Epic"; }
     public class BuildingEffectModel : EffectModel { public BuildingModel building; }
     public class GoodsEffectModel : EffectModel { public GoodRef good; }
@@ -44,6 +45,10 @@ namespace Eremite.Services
     public class CornerstonesService { public List<Model.State.RewardPickState> Picks = new(); }
     public class Building { public Model.BuildingModel BuildingModel { get; set; } }
     public class BuildingsService { public Dictionary<int, Building> Buildings { get; } = new(); }
+    public class ReputationService { public Model.ReactiveProperty Reputation { get; } = new(); public Model.ReactiveProperty ReputationPenalty { get; } = new(); public int GetReputationToWin() => 16; public float GetReputationPenaltyToLoose() => 14; }
+    public class GladeState { public bool wasDiscovered; public List<Model.Vec> fields = new(); } public class GladesService { public List<GladeState> Glades = new(); }
+    public class DepositState { public Model.Vec field; } public class ResourceDeposit { public Model.ResourceDepositModel Model { get; set; } public DepositState State { get; set; } }
+    public class DepositsService { public Dictionary<int, ResourceDeposit> Deposits = new(); } public class GrassService { public List<Model.Vec> Fields = new(); }
     public class CalendarService { public int Year { get; set; } = 2; }
     public class HostilityService { public Model.ReactiveProperty Level = new(); }
     public class VillagersService { public Dictionary<string, List<object>> Races { get; } = new(); }
