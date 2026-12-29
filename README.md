@@ -7,7 +7,7 @@ Mod pour **Against the Storm** (PC). Pendant la partie, il note de **S** (le mei
 - les **plans de bâtiments** ;
 - les groupes de **nouveaux venus**.
 
-La lettre se place dans le coin en haut à gauche de chaque choix. Si le mod ne trouve pas la carte à l'écran, la note va dans un panneau en haut à gauche. Le petit chiffre est le rang parmi les choix proposés (1 = le meilleur), et le meilleur a un contour blanc. Les écarts entre choix proposés ensemble sont accentués pour mieux les départager. Le mod affiche seulement : il ne clique jamais et ne change rien à ta partie.
+La lettre se place dans le coin en haut à gauche de chaque choix. Aucun panneau ne s'ouvre tout seul. Le petit chiffre est le rang parmi les choix proposés (1 = le meilleur), et le meilleur a un contour blanc. Les écarts entre choix proposés ensemble sont accentués pour mieux les départager. Le mod affiche seulement : il ne clique jamais et ne change rien à ta partie.
 
 ## Installation
 
@@ -24,7 +24,7 @@ Sans r2modman : installe BepInEx 5 dans le dossier du jeu, puis copie `StormAdvi
 | Touche | Effet |
 | --- | --- |
 | F7 | Afficher ou masquer les notes |
-| F8 | Afficher les raisons de chaque note (panneau en haut à gauche) |
+| F8 | Ouvrir ou fermer le panneau des raisons, en haut à gauche (fermé par défaut) |
 | F10 | Écrire `BepInEx\StormAdvisor-diagnostic.txt` |
 
 Touches, taille des lettres et mode « tout en haut à gauche » : `BepInEx\config\gatooz.stormadvisor.cfg`.

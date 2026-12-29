@@ -15,7 +15,7 @@ namespace StormAdvisor
     [BepInPlugin("gatooz.stormadvisor", "Storm Advisor", Version)]
     public class Plugin : BaseUnityPlugin
     {
-        public const string Version = "0.4.0";
+        public const string Version = "0.4.1";
 
         class Slot { public object Option; public RectTransform Rect; public Rating Rating; }
         class Root { public Component Comp; public Kind? Kind; }
@@ -144,6 +144,12 @@ namespace StormAdvisor
             return true;
         }
 
+        /// <summary>La liste des missions en cours, toujours affichée à droite de l'écran, n'est pas un choix : seules les vraies fenêtres comptent.</summary>
+        static bool InPopup(Component c)
+        {
+            return c.GetComponentsInParent<MonoBehaviour>(true).Any(m => m != null && Refl.IsGame(m.GetType()) && (Refl.IsKind(m, "Popup") || m.GetType().Name.EndsWith("Popup")));
+        }
+
         void Tick(float now)
         {
             if (!showLetters.Value || !game.InGame) { active = false; slots.Clear(); if (!game.InGame) { roots.Clear(); signature = ""; } return; }
@@ -152,7 +158,7 @@ namespace StormAdvisor
             List<Slot> found = null; Root from = null;
             foreach (var r in roots)
             {
-                if (!Visible(r.Comp)) continue;
+                if (!Visible(r.Comp) || (r.Kind == Kind.Order && !InPopup(r.Comp))) continue;
                 var s = FindSlots(r.Comp, r.Kind.Value);
                 if (s.Count > 0 && (found == null || s.Count(x => x.Rect != null) > found.Count(x => x.Rect != null))) { found = s; from = r; }
             }
@@ -346,18 +352,18 @@ namespace StormAdvisor
             if (!active || slots.Count == 0) return;
 
             float top = slots.Max(s => s.Rating.Score);
-            bool needPanel = showDetails.Value || topLeftOnly.Value;
             if (!topLeftOnly.Value)
             {
                 var boxes = new List<KeyValuePair<Slot, Box>>();
-                foreach (var s in slots) { Box b; if (ScreenBox(s.Rect, out b)) boxes.Add(new KeyValuePair<Slot, Box>(s, b)); else needPanel = true; }
+                foreach (var s in slots) { Box b; if (ScreenBox(s.Rect, out b)) boxes.Add(new KeyValuePair<Slot, Box>(s, b)); }
                 var spots = Layout.Place(boxes.Select(x => x.Value).ToList(), 46 * k, Screen.width, Screen.height, texts);
                 for (int i = 0; i < spots.Length; i++)
                 {
                     var r = boxes[i].Key.Rating; Badge(spots[i], r, r.Score >= top);
                 }
             }
-            if (needPanel) Panel(k, top);
+            // Le panneau ne s'ouvre jamais seul : uniquement avec F8 ou le réglage dédié.
+            if (showDetails.Value || topLeftOnly.Value) Panel(k, top);
         }
 
         void Panel(float k, float top)
