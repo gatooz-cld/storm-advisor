@@ -1,6 +1,6 @@
 {
   "name": "StormAdvisor",
-  "version_number": "0.6.2",
+  "version_number": "0.6.3",
   "website_url": "https://github.com/gatooz-cld/storm-advisor",
   "description": "Note de S à E les piliers, ordres, plans et nouveaux venus selon ta partie.",
   "dependencies": ["BepInEx-BepInExPack-5.4.2100"]

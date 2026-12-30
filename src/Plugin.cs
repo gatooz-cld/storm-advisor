@@ -15,7 +15,7 @@ namespace StormAdvisor
     [BepInPlugin("gatooz.stormadvisor", "Storm Advisor", Version)]
     public class Plugin : BaseUnityPlugin
     {
-        public const string Version = "0.6.2";
+        public const string Version = "0.6.3";
 
         class Slot { public object Option; public RectTransform Rect; public Rating Rating; public bool Small; public Transform Hex; }
         class Root { public bool WasFront; public Component Comp; public Kind? Kind; public bool Shown; public float ShownAt, NextLook; }

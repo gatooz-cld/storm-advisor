@@ -24,6 +24,8 @@ namespace StormAdvisor
         public int FertileSoil;
         /// <summary>Fertilité annoncée de la carte : 0 aucune, 1 faible, 2 moyenne, 3 élevée ; null si illisible.</summary>
         public int? SoilLevel;
+        /// <summary>Ressources de la région choisie, avant la partie ; null si inconnues.</summary>
+        public BiomeInfo Region;
         static float Ramp(float x, float from, float to) { return Math.Max(0, Math.Min(1, (x - from) / (to - from))); }
         /// <summary>0 = loin de la victoire, 1 = tout près (réputation).</summary>
         public float Late { get { return Reputation.HasValue ? Ramp(Reputation.Value / Math.Max(1, ReputationGoal ?? 18), 0.5f, 0.85f) : 0; } }

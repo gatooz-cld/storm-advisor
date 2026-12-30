@@ -42,7 +42,7 @@ Espèces et besoins, stocks, bâtiments et plans, année, hostilité, impatience
 ## Avant la partie
 
 - Carte du monde : une lettre sur chaque case où tu peux t'installer (distance jusqu'à la rune la plus proche, lieux spéciaux sur la case et autour, fertilité, difficulté de la région).
-- Embarquement : une lettre par caravane et par bonus (utilité comparée au prix en points). Une espèce cachée par « ? » n'est jamais prise en compte.
+- Embarquement : une lettre par caravane et par bonus (utilité comparée au prix en points ; un produit que la région ne fournit pas vaut moins, car le stock ne sert qu'une fois). Une espèce cachée par « ? » n'est jamais prise en compte.
 
 ## Comment les notes sont calculées
 

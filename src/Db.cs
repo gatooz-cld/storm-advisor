@@ -20,8 +20,11 @@ namespace StormAdvisor
     public class EffectInfo { public string Name, English; public int Base; public string[] Conds; }
 
     /// <summary>Données statiques du jeu (version 1.9.3R), embarquées dans la DLL.</summary>
+    /// <summary>Ressources d'une région : produits principaux de ses gisements, et produits qui tombent parfois en plus.</summary>
+    public class BiomeInfo { public HashSet<string> Main, Extra; }
     public static class Db
     {
+        public static readonly Dictionary<string, BiomeInfo> Biomes = new Dictionary<string, BiomeInfo>();
         public static readonly Dictionary<string, RaceInfo> Races = new Dictionary<string, RaceInfo>();
         public static readonly Dictionary<string, BuildingInfo> Buildings = new Dictionary<string, BuildingInfo>();
         public static readonly Dictionary<string, EffectInfo> Effects = new Dictionary<string, EffectInfo>();
@@ -53,6 +56,7 @@ namespace StormAdvisor
                 foreach (var g in r.Slots.SelectMany(x => x)) Goods.Add(g);
             }
             Goods.Add("[Valuable] Amber"); Goods.Add("[Valuable] Ancient Tablet"); Goods.Add("[Mat Raw] Wood"); Goods.Add("[Mat Processed] Parts");
+            foreach (var c in Rows("biomes.tsv")) Biomes[c[0]] = new BiomeInfo { Main = new HashSet<string>(Split(c[1], ',')), Extra = new HashSet<string>(Split(c[2], ',')) };
             foreach (var c in Rows("effects.tsv"))
                 Effects[c[0]] = new EffectInfo { Name = c[0], Base = int.Parse(c[1], CultureInfo.InvariantCulture), Conds = Split(c[2], '|'), English = c[3] };
         }

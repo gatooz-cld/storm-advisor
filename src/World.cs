@@ -186,7 +186,7 @@ namespace StormAdvisor
             var c = new Ctx { Year = 1, Label = game.Label }; int hidden;
             if (caravan != null) foreach (var x in Known(caravan, shown, out hidden)) if (x.Key != "?") c.Races[x.Key] = x.Value;
             var biome = Refl.Get(field, "Biome"); string key, m;
-            if (biome != null) { var names = new HashSet<string>(Influences(field).SelectMany(x => x.Value)); c.SoilLevel = game.SoilOf(biome, names, out key, out m); }
+            if (biome != null) { var names = new HashSet<string>(Influences(field).SelectMany(x => x.Value)); c.SoilLevel = game.SoilOf(biome, names, out key, out m); Db.Biomes.TryGetValue(Refl.NameOf(biome) ?? "", out c.Region); }
             return c;
         }
 
@@ -216,8 +216,39 @@ namespace StormAdvisor
             return (int)(Refl.Num(Refl.Get(effect, "amount", "villagers", "villagersAmount", "count")) ?? 0);
         }
 
+        /// <summary>
+        /// Peut-on continuer à avoir ce produit une fois le stock de départ fini ? Un stock sans suite ne sert qu'une fois.
+        /// Les planches, briques, tissus, outils… se dépensent dès le début : ils ne sont pas concernés.
+        /// </summary>
+        public static float Lasting(string g, Ctx c, out string why)
+        {
+            why = null; if (c.Region == null) return 1;
+            bool food = g.StartsWith("[Food Raw]"), raw = food || g.StartsWith("[Mat Raw]") || g.EndsWith("Copper Ore") || g.EndsWith("Sea Marrow") || g.EndsWith("Coal") || g.EndsWith("] Salt");
+            if (raw)
+            {
+                if (g.EndsWith("] Wood")) return 1;
+                if (c.Region.Main.Contains(g)) { why = "cette région en fournit : tu pourras continuer"; return 1.25f; }
+                if (c.SoilLevel >= 2 && Db.Buildings.Values.Any(b => b.Kind == "Farm" && b.Recipes.Any(r => r.Good == g))) { why = "pas de gisement ici, mais cultivable avec une ferme"; return 0.75f; }
+                if (c.Region.Extra.Contains(g)) { why = "rare dans cette région : surtout un stock de départ"; return food ? 0.55f : 0.7f; }
+                why = "introuvable dans cette région : ne sert qu'une fois"; return food ? 0.35f : 0.55f;
+            }
+            if (g.StartsWith("[Needs]") || g.StartsWith("[Food Processed]"))
+            {
+                // Au moins une recette dont chaque ingrédient peut venir de la région ?
+                bool can = Db.Buildings.Values.SelectMany(b => b.Recipes).Where(r => r.Good == g).Any(r => r.Slots.Count > 0 && r.Slots.All(s => s.Any(x => FromRegion(x, c, 2))));
+                why = can ? "tu pourras en fabriquer avec le bon atelier" : "pas fabricable avec cette région : ne sert qu'une fois"; return can ? 0.9f : 0.6f;
+            }
+            return 1;
+        }
+        static bool FromRegion(string g, Ctx c, int depth)
+        {
+            if (g.StartsWith("[Water]") || c.Region.Main.Contains(g)) return true;
+            return depth > 0 && Db.Buildings.Values.SelectMany(b => b.Recipes).Any(r => r.Good == g && r.Slots.Count > 0 && r.Slots.All(s => s.Any(x => FromRegion(x, c, depth - 1))));
+        }
+
         /// <summary>Intérêt d'une unité au tout début ; 1 = ce qu'un point d'embarquement devrait rapporter.</summary>
-        public static float Unit(string g, Ctx c)
+        public static float Unit(string g, Ctx c) { string w; return Base(g, c) * Lasting(g, c, out w); }
+        static float Base(string g, Ctx c)
         {
             int need = c.Races.Keys.Count(x => Db.Races.ContainsKey(x) && Db.Races[x].Needs.Any(n => n.Good == g));
             if (Regex.IsMatch(g, "Planks|Bricks|Fabric")) return 0.07f;
@@ -251,17 +282,25 @@ namespace StormAdvisor
                 }
             }
             if (name == null) return null;
-            float value; string why, title; int people = Villagers(model);
-            if (good) { int n = (int)(amount ?? 1); value = Unit(name, c) * n; title = n + " " + game.Label(name); why = c.Races.Keys.Any(x => Db.Races.ContainsKey(x) && Db.Races[x].Needs.Any(q => q.Good == name)) ? "besoin de ta caravane" : null; }
+            float value; string why, title, lasting = null; int people = Villagers(model);
+            if (good) { int n = (int)(amount ?? 1); value = Unit(name, c) * n; Lasting(name, c, out lasting); title = n + " " + game.Label(name); why = c.Races.Keys.Any(x => Db.Races.ContainsKey(x) && Db.Races[x].Needs.Any(q => q.Good == name)) ? "besoin de ta caravane" : null; }
             else if (people > 0) { value = people * 0.8f; title = people + " habitants"; why = "des bras dès le départ"; }
             else
             {
                 var b = model != null ? game.Rate(model, Kind.Cornerstone, new Scorer(c)) : new Scorer(c).Building(name); if (b == null) return null;
-                value = Math.Max(0.3f, (b.Score - 25) / 11); title = b.Title ?? game.Label(name); why = b.Why.Count == 0 ? null : b.Why.OrderByDescending(w => Math.Abs(w.Key)).First().Value;
+                float score = b.Score; BuildingInfo bi; string bname = model == null ? name : Refl.Scan(model, 2, null).Buildings.FirstOrDefault();
+                if (bname != null && c.Region != null && Db.Buildings.TryGetValue(bname, out bi) && (bi.Kind == "GathererHut" || bi.Kind == "FishingHut"))
+                {
+                    var here = bi.Recipes.Select(x => x.Good).Distinct().Where(c.Region.Main.Contains).ToList();
+                    score += here.Count == 0 ? -30 : here.Count * 4 - 4;
+                    lasting = here.Count == 0 ? "rien à récolter pour lui dans cette région" : "récolte ici : " + string.Join(", ", here.Select(x => game.Label(x)).ToArray());
+                }
+                value = Math.Max(0.3f, (score - 25) / 11); title = b.Title ?? game.Label(name); why = b.Why.Count == 0 ? null : b.Why.OrderByDescending(w => Math.Abs(w.Key)).First().Value;
             }
             var r = new Rating(58) { Title = title + (cost > 0 ? " (" + cost.Value.ToString("0") + " pt" + (cost > 1 ? "s" : "") + ")" : "") };
             float ratio = value / Math.Max(1, cost ?? 2);
             r.Add(Math.Max(-40, Math.Min(38, 22 * (float)Math.Log(ratio, 2))), cost > 0 ? (ratio >= 1.25f ? "très rentable pour son prix" : ratio >= 0.8f ? "prix correct" : "cher pour ce que ça apporte") : "prix non lu");
+            if (lasting != null) r.Pinned = char.ToUpper(lasting[0]) + lasting.Substring(1);
             if (!string.IsNullOrEmpty(why)) r.Add(0, why);
             return r.Clamp();
         }
