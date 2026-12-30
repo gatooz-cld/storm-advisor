@@ -1,0 +1,178 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+
+namespace StormAdvisor
+{
+    /// <summary>Choix d'avant-partie : lieu, caravane, bonus d'embarquement. Ne lit que ce que l'écran montre au joueur.</summary>
+    public class WorldReader
+    {
+        readonly GameReader game;
+        Dictionary<string, object> modifiers;
+        public WorldReader(GameReader g) { game = g; }
+
+        // ---------------------------------------------------------------- Lieu
+        /// <summary>État de la carte du monde (WorldState), tenu par le service du même nom.</summary>
+        public object State()
+        {
+            var svc = game.Svc("WorldStateService"); if (svc == null) return null;
+            foreach (var f in Refl.Fields(svc.GetType())) { object v; try { v = f.GetValue(svc); } catch { continue; } if (v != null && v.GetType().Name == "WorldState") return v; }
+            return Refl.Get(svc, "State", "state");
+        }
+
+        /// <summary>Modificateur posé sur une case : son modèle, et les noms de ses effets.</summary>
+        object Modifier(object cell, HashSet<string> names)
+        {
+            var d = Refl.Get(State(), "modifiers") as IDictionary; if (d == null || cell == null || !d.Contains(cell)) return null;
+            var n = Refl.Get(d[cell], "model") as string; if (n == null) return null;
+            names.Add(n);
+            if (modifiers == null || modifiers.Count == 0)
+            {
+                modifiers = new Dictionary<string, object>(); var s = game.Settings;
+                if (s != null) foreach (var f in Refl.Fields(s.GetType()))
+                {
+                    var el = f.FieldType.IsArray ? f.FieldType.GetElementType() : null; if (el == null || el.Name != "ModifierModel") continue;
+                    foreach (var m in Refl.Items(f.GetValue(s))) { var mn = Refl.NameOf(m); if (mn != null) modifiers[mn] = m; }
+                }
+            }
+            object model; if (!modifiers.TryGetValue(n, out model)) return null;
+            foreach (var f in Refl.Fields(model.GetType()))
+            {
+                object v; try { v = f.GetValue(model); } catch { continue; }
+                foreach (var e in v is string ? new object[0] : v is IEnumerable ? Refl.Items(v) : new[] { v }) if (Refl.IsKind(e, "EffectModel")) names.Add(Refl.NameOf(e) ?? "");
+            }
+            return model;
+        }
+
+        static readonly Dictionary<string, int> Ease = new Dictionary<string, int> {   // avis du mod : facilité de la région
+            { "Royal Woodlands", 6 }, { "Moorlands", 4 }, { "Coral Forest", 3 }, { "Bay", 2 }, { "The Marshlands", 1 }, { "Poro Biome", 0 }, { "Wasteland", -1 }, { "Cave", -3 }, { "Cursed Royal Woodlands", -9 }, { "Sealed Biome", -10 } };
+
+        public Rating Field(object field)
+        {
+            var st = Refl.Get(field, "State"); var biome = Refl.Get(field, "Biome"); if (biome == null) return null;
+            var names = new HashSet<string>(); var mod = Modifier(Refl.Get(st, "field"), names);
+            var r = new Rating(52) { Title = Refl.Display(biome) };
+            int e; var bn = Refl.NameOf(biome) ?? "";
+            if (Ease.TryGetValue(bn, out e)) r.Add(e, e >= 3 ? "région facile à vivre" : e <= -3 ? "région difficile" : null);
+            string key, m; var soil = game.SoilOf(biome, names, out key, out m);
+            if (soil.HasValue) r.Add(new[] { -12, -6, 5, 12 }[soil.Value], "terre fertile : " + new[] { "aucune", "peu", "moyenne", "beaucoup" }[soil.Value]);
+            if (names.Count > 0 && m == "-")
+            {
+                string all = string.Join("|", names.ToArray()), label = mod == null ? null : Refl.Display(mod);
+                var good = mod == null ? null : Positive(mod);
+                if (all.Contains("TradeBlock")) r.Add(-14, "aucun marchand ni route commerciale");
+                else if (all.Contains("LongStorm")) r.Add(-14, "tempêtes deux fois plus longues");
+                else if (all.Contains("TreeCuttingTime")) r.Add(-8, "arbres plus longs à couper");
+                else if (good.HasValue) r.Add(good.Value ? 8 : -8, (good.Value ? "effet favorable : " : "effet défavorable : ") + label);
+                else if (!string.IsNullOrEmpty(label)) r.Add(0, "effet spécial : " + label);
+            }
+            return r.Clamp();
+        }
+        static bool? Positive(object mod)
+        {
+            foreach (var f in Refl.Fields(mod.GetType()))
+            {
+                object v; try { v = f.GetValue(mod); } catch { continue; }
+                foreach (var e in v is string ? new object[0] : v is IEnumerable ? Refl.Items(v) : new[] { v })
+                    if (Refl.IsKind(e, "EffectModel")) { var p = Refl.Get(e, "isPositive", "IsPositive"); if (p is bool) return (bool)p; }
+            }
+            var q = Refl.Get(mod, "isPositive", "IsPositive"); return q is bool ? (bool?)(bool)q : null;
+        }
+
+        // ---------------------------------------------------------------- Caravane
+        /// <summary>Habitants visibles : une espèce encore cachée par « ? » n'est jamais lue ni notée.</summary>
+        public static Dictionary<string, int> Known(object caravan, out int hidden)
+        {
+            var races = Refl.Items(Refl.Get(caravan, "races")).OfType<string>().ToList();
+            int shown = (int)(Refl.Num(Refl.Get(caravan, "revealedRaces")) ?? 0);
+            var known = new HashSet<string>(races.Take(shown)); hidden = Math.Max(0, races.Count - shown);
+            return Refl.Items(Refl.Get(caravan, "villagers")).OfType<string>().Where(known.Contains).GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
+        }
+
+        public Ctx Context(object field, object caravan)
+        {
+            var c = new Ctx { Year = 1 }; int hidden;
+            if (caravan != null) foreach (var x in Known(caravan, out hidden)) c.Races[x.Key] = x.Value;
+            var biome = Refl.Get(field, "Biome"); string key, m;
+            if (biome != null) { var names = new HashSet<string>(); Modifier(Refl.Get(Refl.Get(field, "State"), "field"), names); c.SoilLevel = game.SoilOf(biome, names, out key, out m); }
+            return c;
+        }
+
+        public Rating Caravan(object s, object field)
+        {
+            int hidden; var known = Known(s, out hidden); if (known.Count == 0 && hidden == 0) return null;
+            var c = Context(field, s);
+            var r = new Rating(38) { Title = string.Join(" + ", known.Select(x => x.Value + " " + game.Label(x.Key)).ToArray()) + (hidden > 0 ? " + " + hidden + " inconnue" + (hidden > 1 ? "s" : "") : "") };
+            int pop = known.Values.Sum(); r.Add(Math.Min(20, pop * 2), pop + " habitants visibles");
+            var goods = new Dictionary<string, int>(); int extra = 0;
+            foreach (var f in new[] { "embarkGoods", "bonusEmbarkGoods" }) foreach (var g in Refl.Scan(Refl.Get(s, f), 3, null).Goods) { int o; goods.TryGetValue(g.Key, out o); goods[g.Key] = o + g.Value; }
+            foreach (var f in new[] { "embarkEffects", "bonusEmbarkEffects" }) foreach (var n in Refl.Items(Refl.Get(s, f)).OfType<string>()) extra += Villagers(Effect(n));
+            if (extra > 0) r.Add(Math.Min(12, extra * 2.4f), "+" + extra + " habitants en bonus");
+            if (goods.Count > 0) { var best = goods.OrderByDescending(g => Unit(g.Key, c) * g.Value).First(); r.Add(Math.Min(16, goods.Sum(g => Unit(g.Key, c) * g.Value) * 4), "apporte " + best.Value + " " + game.Label(best.Key)); }
+            var shared = known.Keys.Where(Db.Races.ContainsKey).SelectMany(x => Db.Races[x].Needs.Select(n => n.Good)).GroupBy(g => g).Where(g => g.Count() > 1).Select(g => game.Label(g.Key)).ToList();
+            if (shared.Count > 0) r.Add(Math.Min(9, shared.Count * 2.5f), "besoins communs : " + string.Join(", ", shared.Take(3).ToArray()));
+            if (c.SoilLevel >= 2 && known.Keys.Any(x => Db.Races.ContainsKey(x) && Db.Races[x].Tags.Contains("Farming"))) r.Add(4, "bons fermiers sur une terre fertile");
+            return r.Clamp();
+        }
+
+        // ---------------------------------------------------------------- Bonus d'embarquement
+        object Effect(string n) { object m; return n != null && game.Effects.TryGetValue(n, out m) ? m : null; }
+        static int Villagers(object effect)
+        {
+            if (effect == null || !Regex.IsMatch(effect.GetType().Name, "^(New|Extra|Bonus|Add|Spawn|Grant|Embark)?(Random)?Villagers(Amount)?EffectModel$")) return 0;
+            return (int)(Refl.Num(Refl.Get(effect, "amount", "villagers", "villagersAmount", "count")) ?? 0);
+        }
+
+        /// <summary>Intérêt d'une unité au tout début ; 1 = ce qu'un point d'embarquement devrait rapporter.</summary>
+        public static float Unit(string g, Ctx c)
+        {
+            int need = c.Races.Keys.Count(x => Db.Races.ContainsKey(x) && Db.Races[x].Needs.Any(n => n.Good == g));
+            if (Regex.IsMatch(g, "Planks|Bricks|Fabric")) return 0.07f;
+            if (g.EndsWith("Parts")) return 0.5f;
+            if (g.EndsWith("Pipe") || g.StartsWith("[Tools]") || g.EndsWith("Amber")) return 0.11f;
+            if (g.EndsWith("] Wood")) return 0.014f;   // le bois se trouve partout
+            if (g.StartsWith("[Needs]") || g.StartsWith("[Food Processed]")) return need > 0 ? 0.035f + 0.012f * Math.Min(3, need) : g.StartsWith("[Needs]") ? 0.015f : 0.035f;
+            if (g.StartsWith("[Food Raw]")) return 0.036f;
+            if (Regex.IsMatch(g, "Coal|Oil|Sea Marrow")) return 0.04f;
+            if (g.StartsWith("[Packs]")) return 0.05f;
+            if (g.StartsWith("[Mat Raw]")) return 0.032f;
+            return 0.03f;
+        }
+
+        public static bool IsOption(object v) { return v != null && Regex.IsMatch(v.GetType().Name, "^(Condition|Good)PickState$"); }
+
+        /// <summary>Note d'un bonus : ce qu'il apporte, comparé à son prix en points.</summary>
+        public Rating Bonus(object pick, Ctx c)
+        {
+            float? cost = null, amount = null; string name = null; object model = null; bool good = false;
+            foreach (var f in Refl.Fields(pick.GetType()))
+            {
+                object v; try { v = f.GetValue(pick); } catch { continue; }
+                if (cost == null && Regex.IsMatch(f.Name, "cost|price|point", RegexOptions.IgnoreCase)) cost = Refl.Num(v);
+                else if (amount == null && Regex.IsMatch(f.Name, "^<?amount", RegexOptions.IgnoreCase)) amount = Refl.Num(v);
+                else if (name == null)
+                {
+                    var s = v as string;
+                    if (s != null) { if (Db.Goods.Contains(s)) { name = s; good = true; } else if (Effect(s) != null) { name = s; model = Effect(s); } else if (Db.Buildings.ContainsKey(s)) name = s; }
+                    else if (v != null && Refl.IsGame(v.GetType()) && !v.GetType().IsEnum) { var g = Refl.Scan(v, 2, null).Goods; if (g.Count == 1) { name = g.First().Key; good = true; amount = amount ?? g.First().Value; } }
+                }
+            }
+            if (name == null) return null;
+            float value; string why, title; int people = Villagers(model);
+            if (good) { int n = (int)(amount ?? 1); value = Unit(name, c) * n; title = n + " " + game.Label(name); why = c.Races.Keys.Any(x => Db.Races.ContainsKey(x) && Db.Races[x].Needs.Any(q => q.Good == name)) ? "besoin de ta caravane" : null; }
+            else if (people > 0) { value = people * 0.8f; title = "+" + people + " habitants"; why = "des bras dès le départ"; }
+            else
+            {
+                var b = model != null ? game.Rate(model, Kind.Cornerstone, new Scorer(c)) : new Scorer(c).Building(name); if (b == null) return null;
+                value = Math.Max(0.3f, (b.Score - 25) / 11); title = b.Title ?? game.Label(name); why = b.Reasons(1);
+            }
+            var r = new Rating(58) { Title = title + (cost > 0 ? " (" + cost.Value.ToString("0") + " pt" + (cost > 1 ? "s" : "") + ")" : "") };
+            float ratio = value / Math.Max(1, cost ?? 2);
+            r.Add(Math.Max(-40, Math.Min(38, 22 * (float)Math.Log(ratio, 2))), cost > 0 ? (ratio >= 1.25f ? "très rentable pour son prix" : ratio >= 0.8f ? "prix correct" : "cher pour ce que ça apporte") : "prix non lu");
+            if (!string.IsNullOrEmpty(why)) r.Add(0, why);
+            return r.Clamp();
+        }
+    }
+}

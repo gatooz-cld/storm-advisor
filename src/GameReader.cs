@@ -12,7 +12,7 @@ namespace StormAdvisor
     /// <summary>Lit l'état de la partie dans les services du jeu.</summary>
     public class GameReader
     {
-        static readonly string[] Hubs = { "GameMB", "Serviceable", "SO", "MB", "GameServices" };
+        static readonly string[] Hubs = { "GameMB", "Serviceable", "SO", "MB", "GameServices", "WorldMB" };
         Dictionary<string, object> effects, buildings, goods, orders, races;
         public readonly Dictionary<string, int> LastObjectives = new Dictionary<string, int>();   // pour le diagnostic
         public readonly List<string> Notes = new List<string>();
@@ -222,16 +222,21 @@ namespace StormAdvisor
                 if (b == null || b is string) b = Refl.Fields(h.GetType()).Select(f => SafeGet(f, h)).FirstOrDefault(v => v != null && v.GetType().Name == "BiomeModel");
                 if (b != null) { biome = b; break; }
             }
-            string name = Refl.NameOf(biome), key = Refl.Get(Refl.Get(biome, "soilGrade"), "key", "Key") as string ?? "";
-            var m = Regex.Match(key, "SoilGrade_?(None|No|Small|Low|Medium|Average|Big|Large|High|Rich)", RegexOptions.IgnoreCase); int lvl;
-            if (m.Success) { string g = m.Groups[1].Value.ToLowerInvariant(); c.SoilLevel = g.StartsWith("no") ? 0 : g == "small" || g == "low" ? 1 : g == "medium" || g == "average" ? 2 : 3; }
-            else if (name != null && BiomeSoil.TryGetValue(name, out lvl)) c.SoilLevel = lvl;
             var active = new HashSet<string>(); int left = 4000;
             foreach (var h in new[] { "Conditions", "Effects", "Perks", "World" }.Select(n => Refl.Get(state, n)).Concat(new[] { Svc("ConditionsService"), Svc("PerksService") }))
                 Collect(h, 3, active, ref left);
-            string mod = active.Contains("ModifierEffect_NoGrass") ? "NoGrass" : active.Contains("ModifierEffect_AdditionalGrass") ? "AdditionalGrass" : "-";
-            if (mod == "NoGrass") c.SoilLevel = 0; else if (mod == "AdditionalGrass") c.SoilLevel = Math.Min(3, (c.SoilLevel ?? 2) + 1);
+            string key, mod, name = Refl.NameOf(biome); c.SoilLevel = SoilOf(biome, active, out key, out mod);
             Notes.Add("Fertilité annoncée : carte " + (name ?? "?") + ", texte " + (key == "" ? "?" : key) + ", modificateur " + mod + " (" + active.Count + " noms lus) → " + (c.SoilLevel.HasValue ? c.SoilLevel.ToString() : "NON LUE"));
+        }
+        public int? SoilOf(object biome, HashSet<string> active, out string key, out string mod)
+        {
+            int? level = null; string name = Refl.NameOf(biome); key = Refl.Get(Refl.Get(biome, "soilGrade"), "key", "Key") as string ?? "";
+            var m = Regex.Match(key, "SoilGrade_?(None|No|Small|Low|Medium|Average|Big|Large|High|Rich)", RegexOptions.IgnoreCase); int lvl;
+            if (m.Success) { string g = m.Groups[1].Value.ToLowerInvariant(); level = g.StartsWith("no") ? 0 : g == "small" || g == "low" ? 1 : g == "medium" || g == "average" ? 2 : 3; }
+            else if (name != null && BiomeSoil.TryGetValue(name, out lvl)) level = lvl;
+            mod = active.Any(x => x.Contains("NoGrass")) ? "NoGrass" : active.Any(x => x.Contains("AdditionalGrass")) ? "AdditionalGrass" : "-";
+            if (mod == "NoGrass") level = 0; else if (mod == "AdditionalGrass") level = Math.Min(3, (level ?? 2) + 1);
+            return level;
         }
         /// <summary>Noms (textes et modèles) contenus dans un petit objet du jeu, en nombre borné.</summary>
         static void Collect(object o, int depth, HashSet<string> found, ref int left)
@@ -256,7 +261,7 @@ namespace StormAdvisor
                         var grid = SafeGet(f, h); int n = 0, soil = 0;
                         foreach (var kv in Grid(grid))
                         {
-                            var t = kv.Value is Enum ? kv.Value : Refl.Get(kv.Value, "Type", "type");
+                            var t = kv.Value is Enum ? kv.Value : Refl.Get(kv.Value, "Type", "type") ?? Refl.Get(Refl.Get(kv.Value, "State", "state"), "Type", "type");
                             if (!(t is Enum) || t.GetType().Name != "FieldType") { if (++n > 50 && soil == 0 && !c.MapKnown.Contains("Grass")) break; continue; }
                             c.MapKnown.Add("Grass");
                             if (t.ToString() == "Grass" && !hidden.Contains(kv.Key)) soil++;

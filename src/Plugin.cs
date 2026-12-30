@@ -15,9 +15,9 @@ namespace StormAdvisor
     [BepInPlugin("gatooz.stormadvisor", "Storm Advisor", Version)]
     public class Plugin : BaseUnityPlugin
     {
-        public const string Version = "0.5.7";
+        public const string Version = "0.6.0";
 
-        class Slot { public object Option; public RectTransform Rect; public Rating Rating; }
+        class Slot { public object Option; public RectTransform Rect; public Rating Rating; public bool Small; public Transform Hex; }
         class Root { public bool WasFront; public Component Comp; public Kind? Kind; public bool Shown; public float ShownAt, NextLook; }
         int typeCursor; Root current;
         readonly System.Diagnostics.Stopwatch watch = new System.Diagnostics.Stopwatch();
@@ -111,7 +111,7 @@ namespace StormAdvisor
             catch (Exception e)
             {
                 // Une erreur ne doit jamais gêner le jeu : on se tait 10 s.
-                active = false; slots.Clear(); errorUntil = now + 10;
+                active = false; slots.Clear(); worldSlots.Clear(); errorUntil = now + 10;
                 Logger.LogError(e);
             }
         }
@@ -192,6 +192,7 @@ namespace StormAdvisor
 
         void Tick(float now)
         {
+            if (showLetters.Value && !game.InGame) WorldTick(now); else worldSlots.Clear();
             if (!showLetters.Value || !game.InGame) { active = false; slots.Clear(); if (!game.InGame) { roots.Clear(); typeCursor = 0; nextRoots = 0; signature = ""; } return; }
             if (now >= nextRoots && (!active || typeCursor < (rootTypes == null ? 1 : rootTypes.Count)))
             {
@@ -230,6 +231,112 @@ namespace StormAdvisor
             if (!active) { covered = false; nextCover = 0; }
             active = slots.Count > 0;
             texts = active ? TextBoxes(from.Comp) : new List<Box>();
+        }
+
+        // ------------------------------------------------------------------ Carte du monde et embarquement
+        List<Slot> worldSlots = new List<Slot>(); WorldReader world; bool embarking; float nextWorldFind, hexSize;
+        Component embark, map; readonly List<KeyValuePair<Component, ParticleSystem>> hexes = new List<KeyValuePair<Component, ParticleSystem>>();
+        string worldNote = "";
+
+        static Component FindOne(string type)
+        {
+            var t = Refl.FindType(type); if (t == null) return null;
+            foreach (Component c in Resources.FindObjectsOfTypeAll(t)) if (c != null && c.gameObject.scene.IsValid()) return c;
+            return null;
+        }
+
+        void WorldTick(float now)
+        {
+            if (world == null) world = new WorldReader(game);
+            if ((embark == null || map == null) && now >= nextWorldFind) { nextWorldFind = now + 3; embark = FindOne("EmbarkScreen"); map = FindOne("WorldMap"); hexes.Clear(); }
+            var l = new List<Slot>();
+            if (now >= nextOverrides) { nextOverrides = now + 5; LoadOverrides(); }
+            embarking = embark != null && Equals(Refl.Get(embark, "shown"), true) && Visible(embark);
+            if (embarking) Embark(l); else if (map != null && map.gameObject.activeInHierarchy) Hexes(l);
+            // Un menu ou une fenêtre ouverte par-dessus cache les lettres.
+            var pts = new List<Vector2>(); var at = new List<Slot>();
+            foreach (var s in l) { Box b; if (Spot(s, out b)) { pts.Add(new Vector2(b.X + b.W / 2, b.Y + b.H / 2)); at.Add(s); } }
+            var top = Pointer.Top(pts);
+            worldSlots = at.Where((s, i) => i >= top.Count || top[i] == null || !InPopup(top[i].transform)).ToList();
+        }
+
+        void Embark(List<Slot> l)
+        {
+            var field = Refl.Get(embark, "field"); object caravan = null; int nc = 0, nb = 0;
+            var panel = embark.GetComponentsInChildren<MonoBehaviour>(false).FirstOrDefault(m => m != null && m.GetType().Name == "CaravanPickPanel") as Component;
+            if (panel == null) { var fp = Refl.Get(embark, "fieldPanel"); panel = Refl.Get(fp, "caravans") as Component; }
+            if (panel != null)
+            {
+                caravan = Refl.Get(Refl.Get(panel, "current"), "state"); var cs = new List<Slot>();
+                foreach (var o in Refl.Items(Refl.Get(panel, "slots")))
+                {
+                    var c = o as Component; var st = Refl.Get(o, "state"); if (c == null || st == null || !Visible(c)) continue;
+                    var r = world.Caravan(st, field); if (r != null) cs.Add(new Slot { Option = st, Rect = c.transform as RectTransform, Rating = r });
+                }
+                Rating.Compare(cs.Select(x => x.Rating).ToList()); nc = cs.Count; l.AddRange(cs);
+            }
+            var pick = Refl.Get(embark, "pickScreen") as Component;
+            if (pick != null && Visible(pick))
+            {
+                var ctx = world.Context(field, caravan); var seen = new HashSet<object>();
+                foreach (var c in pick.GetComponentsInChildren<MonoBehaviour>(false))
+                {
+                    if (c == null || c == pick || !Refl.IsGame(c.GetType())) continue;
+                    foreach (var f in Refl.Fields(c.GetType()))
+                    {
+                        if (f.FieldType.IsPrimitive || typeof(Component).IsAssignableFrom(f.FieldType)) continue;
+                        object v; try { v = f.GetValue(c); } catch { continue; }
+                        if (!WorldReader.IsOption(v) || !seen.Add(v)) continue;
+                        var r = world.Bonus(v, ctx); if (r != null) { l.Add(new Slot { Option = v, Rect = c.transform as RectTransform, Rating = r, Small = true }); nb++; }
+                        break;
+                    }
+                }
+            }
+            worldNote = "embarquement : caravanes " + nc + ", bonus " + nb;
+        }
+
+        /// <summary>Notes des seules cases mises en valeur par le jeu : celles où l'on peut s'installer maintenant.</summary>
+        void Hexes(List<Slot> l)
+        {
+            if (hexes.Count == 0)
+                foreach (var o in Refl.Items((Refl.Get(map, "fields") as System.Collections.IDictionary ?? new Hashtable()).Values))
+                {
+                    var c = o as Component; var ps = Refl.Get(Refl.Get(o, "view"), "highlight") as ParticleSystem; if (c != null && ps != null) hexes.Add(new KeyValuePair<Component, ParticleSystem>(c, ps));
+                }
+            if (hexes.Any(h => h.Key == null || h.Value == null)) { hexes.Clear(); return; }
+            var on = hexes.Where(h => h.Value.gameObject.activeInHierarchy && h.Value.isPlaying).Select(h => h.Key).ToList();
+            var free = on.Where(c => { var st = Refl.Get(c, "State"); return !Equals(Refl.Get(st, "taken"), true) && !Equals(Refl.Get(st, "blocked"), true); }).ToList();
+            worldNote = "carte : " + hexes.Count + " cases, " + on.Count + " mises en valeur, " + free.Count + " libres";
+            if (free.Count == 0 || free.Count > 60) return;   // trop de cases : la lecture n'est pas fiable, on se tait
+            foreach (var c in free) { var r = world.Field(c); if (r != null) l.Add(new Slot { Option = c, Hex = c.transform, Rating = r }); }
+            Rating.Compare(l.Select(x => x.Rating).ToList());
+            // Largeur d'une case à l'écran, d'après une voisine.
+            var next = Refl.Items(Refl.Get(free[0], "AdjacentFields")).OfType<Component>().FirstOrDefault(); hexSize = 0;
+            var cam = Camera.main; if (next != null && cam != null) hexSize = Vector2.Distance(cam.WorldToScreenPoint(free[0].transform.position), cam.WorldToScreenPoint(next.transform.position));
+        }
+
+        bool Spot(Slot s, out Box b)
+        {
+            if (s.Hex == null) return ScreenBox(s.Rect, out b);
+            b = new Box(); var cam = Camera.main; if (cam == null || !s.Hex.gameObject.activeInHierarchy) return false;
+            var p = cam.WorldToScreenPoint(s.Hex.position); if (p.z <= 0) return false;
+            float w = Mathf.Max(40, hexSize); b = new Box(p.x - w * 0.36f, Screen.height - p.y - w * 0.3f, w * 0.72f, w * 0.6f);
+            return p.x > 0 && p.y > 0 && p.x < Screen.width && p.y < Screen.height;
+        }
+
+        void DrawWorld(float k)
+        {
+            if (!topLeftOnly.Value)
+                foreach (var g in worldSlots.GroupBy(s => new { s.Small, Best = s.Hex != null }))
+                {
+                    float best = g.Max(s => s.Rating.Score);
+                    var at = new List<KeyValuePair<Slot, Box>>(); foreach (var s in g) { Box b; if (Spot(s, out b)) at.Add(new KeyValuePair<Slot, Box>(s, b)); }
+                    float px = (g.Key.Small ? 24 : g.Key.Best ? Mathf.Clamp(hexSize / k * 0.3f, 26, 46) : 46) * k;
+                    var spots = Layout.Place(at.Select(x => x.Value).ToList(), px, Screen.width, Screen.height, new List<Box>());
+                    for (int i = 0; i < spots.Length; i++) Badge(spots[i], at[i].Key.Rating, at[i].Key.Rating.Score >= best);
+                }
+            if (showDetails.Value || topLeftOnly.Value)
+                Panel(k, worldSlots.Max(s => s.Rating.Score), worldSlots.OrderBy(s => s.Small).ThenByDescending(s => s.Rating.Score).Take(9), embarking ? Screen.width / 2f - 215 * k : Screen.width - 442 * k, (embarking ? 74 : 110) * k);
         }
 
         void LoadOverrides()
@@ -395,7 +502,7 @@ namespace StormAdvisor
 
         void OnGUI()
         {
-            if (Event.current.type != EventType.Repaint || (!active && (message == null || Time.unscaledTime >= messageUntil))) return;
+            if (Event.current.type != EventType.Repaint || (!active && worldSlots.Count == 0 && (message == null || Time.unscaledTime >= messageUntil))) return;
             float k = Screen.height / 1080f * size.Value;
             Styles();
             if (message != null && Time.unscaledTime < messageUntil)
@@ -403,6 +510,7 @@ namespace StormAdvisor
                 line.fontSize = Mathf.RoundToInt(18 * k);
                 GUI.DrawTexture(new Rect(12 * k, 12 * k, 760 * k, 34 * k), panel); GUI.Label(new Rect(22 * k, 18 * k, 740 * k, 26 * k), message, line);
             }
+            if (!active && worldSlots.Count > 0) { DrawWorld(k); return; }
             if (!active || covered || slots.Count == 0) return;
 
             float top = slots.Max(s => s.Rating.Score);
@@ -417,14 +525,14 @@ namespace StormAdvisor
                 }
             }
             // Le panneau ne s'ouvre jamais seul : uniquement avec F8 ou le réglage dédié.
-            if (showDetails.Value || topLeftOnly.Value) Panel(k, top);
+            if (showDetails.Value || topLeftOnly.Value) Panel(k, top, slots.OrderByDescending(s => s.Rating.Score), 12 * k, 54 * k);
         }
 
-        void Panel(float k, float top)
+        void Panel(float k, float top, IEnumerable<Slot> list, float x, float y)
         {
-            float x = 12 * k, y = 54 * k, w = 430 * k, bs = 34 * k;
+            float w = 430 * k, bs = 34 * k;
             line.fontSize = Mathf.RoundToInt(17 * k); small.fontSize = Mathf.RoundToInt(13.5f * k);
-            var rows = slots.OrderByDescending(s => s.Rating.Score).Select(s =>
+            var rows = list.Select(s =>
             {
                 var why = showDetails.Value ? s.Rating.Reasons(3) : "";
                 return new { s.Rating, Why = why, H = Mathf.Max(bs, 24 * k + (why.Length > 0 ? small.CalcHeight(new GUIContent(why), w - bs - 34 * k) : 0)) + 8 * k };
@@ -454,6 +562,7 @@ namespace StormAdvisor
             part("Réglages", () => sb.AppendLine(string.Format("effets {0}, bâtiments {1}, produits {2}, ordres {3}, espèces {4}", game.Effects.Count, game.Buildings.Count, game.Goods.Count, game.Orders.Count, game.Races.Count)));
             part("Piliers proposés", () => { var c = game.CornerstoneOptions(); sb.AppendLine(c == null ? "NON LUS" : string.Join(", ", c.ToArray())); });
             part("Notes affichées", () => { foreach (var s in slots) sb.AppendLine(kind + " | n°" + s.Rating.Rank + " " + s.Rating.Grade + " " + s.Rating.Score.ToString("0") + " | " + s.Rating.Title + " | " + s.Rating.Reasons(9)); });
+            part("Notes avant la partie", () => { sb.AppendLine(worldNote); foreach (var s in worldSlots) { Box b; Spot(s, out b); sb.AppendLine((s.Hex != null ? "lieu" : s.Small ? "bonus" : "caravane") + " | " + s.Rating.Grade + " " + s.Rating.Score.ToString("0") + " | " + s.Rating.Title + " | " + s.Rating.Reasons(9) + string.Format(" @ {0:0},{1:0} {2:0}x{3:0}", b.X, b.Y, b.W, b.H)); } });
             part("Premier plan", () =>
             {
                 sb.AppendLine("mesure " + Pointer.State + " ; choix caché=" + covered);
@@ -533,7 +642,7 @@ namespace StormAdvisor
                         sb.AppendLine(g.Key.Name + " \"" + m.name + "\" dans \"" + (m.transform.parent == null ? "" : m.transform.parent.name) + "\" @ " + string.Format("{0:0},{1:0} {2:0}x{3:0}", b.X, b.Y, b.W, b.H) + " : " + f);
                     }
                 }
-                foreach (var t in Refl.GameTypes.Where(t => !t.IsInterface && !t.Name.Contains("<") && (t.FullName.Contains("Embark") || t.FullName.Contains("Caravan")))) sb.AppendLine("TYPE " + desc(t));
+                foreach (var t in Refl.GameTypes.Where(t => !t.IsInterface && !t.Name.Contains("<") && (Regex.IsMatch(t.Name, "PickState$|PickScreen$|PickSlot$|^ModifierModel$|^FieldState$|^Map`1$") || t.FullName.Contains("Embark") || t.FullName.Contains("Caravan")))) sb.AppendLine("TYPE " + desc(t));
             });
             part("Types utiles", () =>
             {
