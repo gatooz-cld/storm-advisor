@@ -15,7 +15,7 @@ namespace StormAdvisor
     [BepInPlugin("gatooz.stormadvisor", "Storm Advisor", Version)]
     public class Plugin : BaseUnityPlugin
     {
-        public const string Version = "0.6.1";
+        public const string Version = "0.6.2";
 
         class Slot { public object Option; public RectTransform Rect; public Rating Rating; public bool Small; public Transform Hex; }
         class Root { public bool WasFront; public Component Comp; public Kind? Kind; public bool Shown; public float ShownAt, NextLook; }
@@ -327,7 +327,8 @@ namespace StormAdvisor
             var free = on.Where(c => { var st = Refl.Get(c, "State"); return !Equals(Refl.Get(st, "taken"), true) && !Equals(Refl.Get(st, "blocked"), true); }).ToList();
             worldNote = "carte : " + hexes.Count + " cases, " + on.Count + " mises en valeur, " + free.Count + " libres";
             if (free.Count == 0 || free.Count > 60) return;   // trop de cases : la lecture n'est pas fiable, on se tait
-            foreach (var c in free) { var r = world.Field(c); if (r != null) l.Add(new Slot { Option = c, Hex = c.transform, Rating = r }); }
+            var seal = world.SealSteps(free.Cast<object>().ToList()); worldNote += " ; " + world.SealNote;
+            foreach (var c in free) { var r = world.Field(c, seal); if (r != null) l.Add(new Slot { Option = c, Hex = c.transform, Rating = r }); }
             Rating.Compare(l.Select(x => x.Rating).ToList());
             // Largeur d'une case à l'écran, d'après une voisine.
             var next = Refl.Items(Refl.Get(free[0], "AdjacentFields")).OfType<Component>().FirstOrDefault(); hexSize = 0;
@@ -661,7 +662,7 @@ namespace StormAdvisor
                         sb.AppendLine(g.Key.Name + " \"" + m.name + "\" dans \"" + (m.transform.parent == null ? "" : m.transform.parent.name) + "\" @ " + string.Format("{0:0},{1:0} {2:0}x{3:0}", b.X, b.Y, b.W, b.H) + " : " + f);
                     }
                 }
-                foreach (var t in Refl.GameTypes.Where(t => !t.IsInterface && !t.Name.Contains("<") && (Regex.IsMatch(t.Name, "PickState$|PickScreen$|PickSlot$|^ModifierModel$|^FieldState$|^Map`1$") || t.FullName.Contains("Embark") || t.FullName.Contains("Caravan")))) sb.AppendLine("TYPE " + desc(t));
+                foreach (var t in Refl.GameTypes.Where(t => !t.IsInterface && !t.Name.Contains("<") && (Regex.IsMatch(t.Name, "PickState$|PickScreen$|PickSlot$|^ModifierModel$|^WorldSeal(State|Model)$|^WorldEventState$|^FieldState$|^Map`1$") || t.FullName.Contains("Embark") || t.FullName.Contains("Caravan")))) sb.AppendLine("TYPE " + desc(t));
             });
             part("Types utiles", () =>
             {

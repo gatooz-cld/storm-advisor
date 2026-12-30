@@ -23,9 +23,9 @@ namespace StormAdvisor
         }
 
         /// <summary>Modificateur posé sur une case : son modèle, et les noms de ses effets.</summary>
-        object Modifier(object cell, HashSet<string> names)
+        object Modifier(object cell, HashSet<string> names, IDictionary d)
         {
-            var d = Refl.Get(State(), "modifiers") as IDictionary; if (d == null || cell == null || !d.Contains(cell)) return null;
+            if (d == null || cell == null || !d.Contains(cell)) return null;
             var n = Refl.Get(d[cell], "model") as string; if (n == null) return null;
             names.Add(n);
             if (modifiers == null || modifiers.Count == 0)
@@ -46,27 +46,98 @@ namespace StormAdvisor
             return model;
         }
 
+        static object Cell(object field) { return Refl.Get(Refl.Get(field, "State"), "field"); }
+
+        /// <summary>
+        /// Une case pas encore révélée garde l'année de révélation « par défaut », de loin la plus fréquente sur la carte.
+        /// Son contenu est ignoré : le mod ne dévoile rien de ce que cache le brouillard.
+        /// </summary>
+        object hiddenYear; int hiddenFor = -1;
+        bool Hidden(object neighbour, object self)
+        {
+            var d = Refl.Get(State(), "fields") as IDictionary; if (d == null) return false;
+            if (hiddenFor != d.Count) { hiddenFor = d.Count; hiddenYear = d.Values.Cast<object>().Select(x => Refl.Get(x, "firstRevealYear")).Where(x => x != null).GroupBy(x => x).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault(); }
+            Func<object, object> year = f => Refl.Get(Refl.Get(f, "State"), "firstRevealYear");
+            // La case étudiée est forcément révélée : si elle porte la valeur par défaut, ce repère ne vaut rien.
+            return hiddenYear != null && !Equals(year(self), hiddenYear) && Equals(year(neighbour), hiddenYear);
+        }
+
+        /// <summary>Lieux spéciaux qui agissent sur une case : le sien et ceux des cases qui la touchent.</summary>
+        List<KeyValuePair<object, HashSet<string>>> Influences(object field)
+        {
+            var l = new List<KeyValuePair<object, HashSet<string>>>(); var d = Refl.Get(State(), "modifiers") as IDictionary; if (d == null || field == null) return l;
+            foreach (var f in new[] { field }.Concat(Refl.Items(Refl.Get(field, "AdjacentFields"))))
+            {
+                var cell = Cell(f); if (cell == null || !d.Contains(cell) || (!ReferenceEquals(f, field) && Hidden(f, field))) continue;
+                var names = new HashSet<string>(); var m = Modifier(cell, names, d); l.Add(new KeyValuePair<object, HashSet<string>>(m, names));
+            }
+            return l;
+        }
+
+        // ---------------------------------------------------------------- Runes (sceaux)
+        readonly Dictionary<object, Dictionary<object, int>> steps = new Dictionary<object, Dictionary<object, int>>(); object stepsMap;
+        public string SealNote = "";
+
+        /// <summary>Nombre de cases, de voisine en voisine, entre chaque lieu possible et la rune visée : la plus proche encore ouverte.</summary>
+        public Dictionary<object, int> SealSteps(IList<object> places)
+        {
+            var res = new Dictionary<object, int>(); SealNote = "runes : non lues";
+            var seals = Refl.Get(State(), "seals") as IDictionary; var map = Refl.Get(game.Svc("WorldMapService"), "FieldsMap") as IDictionary;
+            if (seals == null || map == null || places.Count == 0) return res;
+            if (!ReferenceEquals(map, stepsMap)) { stepsMap = map; steps.Clear(); }
+            int best = int.MaxValue; int open = 0;
+            foreach (var cell in seals.Keys.Cast<object>().ToList())
+            {
+                if (!map.Contains(cell) || Done(seals[cell])) continue;
+                open++;
+                Dictionary<object, int> dist;
+                if (!steps.TryGetValue(cell, out dist))
+                {
+                    dist = new Dictionary<object, int> { { map[cell], 0 } }; var q = new Queue<object>(); q.Enqueue(map[cell]);
+                    while (q.Count > 0) { var f = q.Dequeue(); foreach (var n in Refl.Items(Refl.Get(f, "AdjacentFields"))) if (n != null && !dist.ContainsKey(n)) { dist[n] = dist[f] + 1; q.Enqueue(n); } }
+                    if (dist.Count > 1) steps[cell] = dist;
+                }
+                var here = places.Where(dist.ContainsKey).ToDictionary(p => p, p => dist[p]);
+                if (here.Count > 0 && here.Values.Min() < best) { best = here.Values.Min(); res = here; }
+            }
+            SealNote = "runes : " + seals.Count + ", encore ouvertes " + open + ", la plus proche à " + (res.Count == 0 ? "?" : best.ToString()) + " cases";
+            return res;
+        }
+        static bool Done(object seal)
+        {
+            return seal != null && Refl.Fields(seal.GetType()).Any(f => f.FieldType == typeof(bool) && Regex.IsMatch(f.Name, "complet|reforg|finish|closed|won|done", RegexOptions.IgnoreCase) && Equals(f.GetValue(seal), true));
+        }
+
         static readonly Dictionary<string, int> Ease = new Dictionary<string, int> {   // avis du mod : facilité de la région
             { "Royal Woodlands", 6 }, { "Moorlands", 4 }, { "Coral Forest", 3 }, { "Bay", 2 }, { "The Marshlands", 1 }, { "Poro Biome", 0 }, { "Wasteland", -1 }, { "Cave", -3 }, { "Cursed Royal Woodlands", -9 }, { "Sealed Biome", -10 } };
 
-        public Rating Field(object field)
+        public Rating Field(object field, Dictionary<object, int> seal = null)
         {
-            var st = Refl.Get(field, "State"); var biome = Refl.Get(field, "Biome"); if (biome == null) return null;
-            var names = new HashSet<string>(); var mod = Modifier(Refl.Get(st, "field"), names);
+            var biome = Refl.Get(field, "Biome"); if (biome == null) return null;
+            var near = Influences(field); var names = new HashSet<string>(near.SelectMany(x => x.Value));
             var r = new Rating(52) { Title = Refl.Display(biome) };
             int e; var bn = Refl.NameOf(biome) ?? "";
             if (Ease.TryGetValue(bn, out e)) r.Add(e, e >= 3 ? "région facile à vivre" : e <= -3 ? "région difficile" : null);
             string key, m; var soil = game.SoilOf(biome, names, out key, out m);
             if (soil.HasValue) r.Add(new[] { -12, -6, 5, 12 }[soil.Value], "terre fertile : " + new[] { "aucune", "peu", "moyenne", "beaucoup" }[soil.Value]);
-            if (names.Count > 0 && m == "-")
+            // Chaque lieu spécial compte, qu'il soit sur la case ou juste à côté.
+            foreach (var x in near)
             {
-                string all = string.Join("|", names.ToArray()), label = mod == null ? null : Refl.Display(mod);
-                var good = mod == null ? null : Positive(mod);
+                string all = string.Join("|", x.Value.ToArray()), label = x.Key == null ? null : Refl.Display(x.Key);
+                if (all.Contains("NoGrass") || all.Contains("AdditionalGrass")) continue;   // déjà compté dans la terre fertile
+                var good = x.Key == null ? null : Positive(x.Key);
                 if (all.Contains("TradeBlock")) r.Add(-14, "aucun marchand ni route commerciale");
                 else if (all.Contains("LongStorm")) r.Add(-14, "tempêtes deux fois plus longues");
                 else if (all.Contains("TreeCuttingTime")) r.Add(-8, "arbres plus longs à couper");
-                else if (good.HasValue) r.Add(good.Value ? 8 : -8, (good.Value ? "effet favorable : " : "effet défavorable : ") + label);
-                else if (!string.IsNullOrEmpty(label)) r.Add(0, "effet spécial : " + label);
+                else if (good.HasValue) r.Add(good.Value ? 9 : -9, (good.Value ? "lieu favorable : " : "lieu défavorable : ") + label);
+                else if (!string.IsNullOrEmpty(label)) r.Add(0.5f, "lieu spécial : " + label);
+            }
+            int d;
+            if (seal != null && seal.TryGetValue(field, out d))
+            {
+                int more = d - seal.Values.Min();
+                r.Pinned = d <= 1 ? "Touche la rune" : "Rune à " + d + " cases" + (more == 0 ? " (au plus près)" : "");
+                if (seal.Values.Max() > seal.Values.Min()) r.Add(more == 0 ? 10 : more == 1 ? 3 : more == 2 ? -4 : -9, null);
             }
             return r.Clamp();
         }
@@ -115,7 +186,7 @@ namespace StormAdvisor
             var c = new Ctx { Year = 1, Label = game.Label }; int hidden;
             if (caravan != null) foreach (var x in Known(caravan, shown, out hidden)) if (x.Key != "?") c.Races[x.Key] = x.Value;
             var biome = Refl.Get(field, "Biome"); string key, m;
-            if (biome != null) { var names = new HashSet<string>(); Modifier(Refl.Get(Refl.Get(field, "State"), "field"), names); c.SoilLevel = game.SoilOf(biome, names, out key, out m); }
+            if (biome != null) { var names = new HashSet<string>(Influences(field).SelectMany(x => x.Value)); c.SoilLevel = game.SoilOf(biome, names, out key, out m); }
             return c;
         }
 

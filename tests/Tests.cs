@@ -165,6 +165,19 @@ static class T
         Ok(Bo("[Needs] Boots", 30, 1).Score > Bo("[Needs] Boots", 30, 3).Score, "le prix compte"); Ok(Bo("[Needs] Boots", 30, 1).Score > Bo("[Needs] Boots", 30, 1, wr.Context(royal, Cv(1, new[] { "Beaver" }, ("Beaver", 6)))).Score, "les besoins de la caravane comptent");
         Ok(wr.Bonus(new Eremite.WorldMap.GoodPickState { name = "inconnu" }, cb) == null && WorldReader.IsOption(new Eremite.WorldMap.ConditionPickState()) && !WorldReader.IsOption("x"), "bonus inconnu : pas de lettre");
         set.effects = set.effects.Append(new NewVillagersEffectModel { name = "Embark Villagers 3", amount = 3 }).ToArray(); var gr2 = new GameReader(); var vb = new WorldReader(gr2).Bonus(new Eremite.WorldMap.ConditionPickState { name = "Embark Villagers 3", cost = 2 }, cb); Console.WriteLine($"  BONUS {vb.Grade} {vb.Score:0} {vb.Title}"); Ok(vb.Title.StartsWith("3 habitants"), "habitants en bonus");
+        // Carte : lieux voisins et runes. Une bande de 12 x 5 cases, chacune touchant ses voisines.
+        var WS = Eremite.WorldMap.WorldMB.Ws.State; var WM = Eremite.WorldMap.WorldMB.Wm.FieldsMap; WS.modifiers.Clear();
+        for (int x = 0; x < 12; x++) for (int y = 0; y < 5; y++) { var f9 = new Eremite.WorldMap.WorldField { Biome = royal.Biome, State = new Eremite.WorldMap.WorldFieldState { field = V(x, y), firstRevealYear = x < 5 ? 3 : -1 } }; WM[V(x, y)] = f9; WS.fields[V(x, y)] = f9.State; }
+        foreach (var f9 in WM.Values) foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1), (1, -1), (-1, 1) }) if (WM.TryGetValue(V(f9.State.field.x + dx, f9.State.field.y + dy), out var n8)) f9.AdjacentFields.Add(n8);
+        set.modifiers = new[] { new ModifierModel { name = "Ruined Armory", effect = new SignedEffectModel { name = "Armory", isPositive = true } }, new ModifierModel { name = "Haunted", effect = new SignedEffectModel { name = "Haunted E", isPositive = false } } };
+        void Md(int x, int y, string m9) => WS.modifiers[V(x, y)] = new Eremite.WorldMap.WorldModifierState { model = m9, field = V(x, y) };
+        var wm = new WorldReader(new GameReader()); float Fs(int x, int y) => wm.Field(WM[V(x, y)]).Score; float plain = Fs(0, 0);
+        Md(2, 2, "Ruined Armory"); Ok(Fs(1, 2) > plain && Fs(3, 2) > plain && Fs(2, 2) > plain && Fs(0, 2) == plain, "un lieu spécial agit sur sa case et ses voisines, pas plus loin");
+        Md(3, 1, "Haunted"); Ok(Fs(4, 1) < plain && Fs(3, 2) == plain, "lieu défavorable, et effets de deux lieux cumulés"); Ok(wm.Field(WM[V(1, 2)]).Reasons(5).Contains("lieu favorable"), "raison affichée");
+        Md(5, 3, "Haunted"); Ok(Fs(4, 3) == plain, "un lieu encore dans le brouillard n'est pas révélé"); WS.modifiers.Clear();
+        WS.seals[V(11, 2)] = new Eremite.WorldMap.WorldSealState(); WS.seals[V(0, 2)] = new Eremite.WorldMap.WorldSealState { completed = true };
+        var opts = new object[] { WM[V(4, 2)], WM[V(3, 2)], WM[V(1, 2)] }; var st9 = wm.SealSteps(opts); Console.WriteLine("  RUNE " + wm.SealNote + " ; " + string.Join(", ", opts.Select(o9 => wm.Field(o9, st9).Score.ToString("0") + " " + wm.Field(o9, st9).Reasons(3))));
+        Ok(st9[opts[0]] == 7 && st9[opts[1]] == 8 && st9[opts[2]] == 10, "distance en cases ; une rune déjà refermée est ignorée"); Ok(wm.Field(opts[0], st9).Score > wm.Field(opts[1], st9).Score && wm.Field(opts[1], st9).Score > wm.Field(opts[2], st9).Score, "plus près de la rune = mieux");
         // Fenêtre posée devant le choix (encyclopédie…)
         bool wf = false; Ok(!Layout.Covered(0, 8, ref wf) && !wf, "jamais vue devant : on n'efface rien"); Ok(!Layout.Covered(8, 0, ref wf) && wf, "choix au premier plan");
         Ok(!Layout.Covered(6, 2, ref wf), "une infobulle sur une carte ne cache pas les lettres"); Ok(!Layout.Covered(0, 0, ref wf), "mesure absente : comme avant");
