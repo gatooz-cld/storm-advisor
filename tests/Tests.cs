@@ -173,6 +173,18 @@ static class T
         Ok(Bo("[Food Raw] Meat", 30, 1, At("Moorlands")).Reasons(3).StartsWith("Rare dans cette région") && Bo("[Food Raw] Meat", 30, 1, At("Bay")).Reasons(3).StartsWith("Introuvable"), "raison affichée en premier");
         Ok(Bo("[Mat Processed] Planks", 30, 2, At("Moorlands")).Score == Bo("[Mat Processed] Planks", 30, 2, At("Bay")).Score, "matériaux de construction inchangés"); Ok(Bo("[Food Raw] Meat", 30, 1, At("Région inconnue")).Pinned == null, "région inconnue : aucun effet");
         Ok(wr.Bonus(new Eremite.WorldMap.ConditionPickState { name = "Trapper's Camp", cost = 3 }, At("Royal Woodlands")).Score > wr.Bonus(new Eremite.WorldMap.ConditionPickState { name = "Trapper's Camp", cost = 3 }, At("Cursed Royal Woodlands")).Score, "camp selon les gisements de la région");
+        // Caravanes de la capture : seules les différences comptent, jugées selon la région
+        Eremite.WorldMap.GoodW Gw(string n9, int a9) => new Eremite.WorldMap.GoodW { name = n9, amount = a9 };
+        var v1 = Cv(2, new[] { "Lizard", "Beaver", "Human" }, ("Lizard", 6), ("Beaver", 2)); var v2 = Cv(1, new[] { "Harpy", "Human", "Bat" }, ("Harpy", 7));
+        foreach (var vz in new[] { v1, v2 }) { vz.embarkGoods.Add(Gw("[Mat Processed] Planks", 10)); vz.bonusEmbarkGoods.Add(Gw("[Crafting] Dye", 20)); vz.bonusEmbarkEffects.Add("Embark Villagers 3"); }
+        v1.bonusEmbarkGoods.Add(Gw("[Food Raw] Mushrooms", 20)); v1.bonusEmbarkGoods.Add(Gw("[Mat Processed] Pipe", 5)); v2.bonusEmbarkGoods.Add(Gw("[Food Raw] Meat", 20));
+        var duo = new object[] { v1, v2 }; var wq = new WorldReader(new GameReader());
+        foreach (var bio in new[] { "Moorlands", "Royal Woodlands", "Cave" }) foreach (var (vz, sh) in new[] { (v1, Sh(("Lizard", 6), ("Beaver", 2))), (v2, Sh(("Harpy", 7))) }) { var q = wq.Caravan(vz, Fd(bio, "Biome_SoilGrade_Medium", 78), sh, duo); Console.WriteLine($"  DUO {bio} : {q.Title} {q.Score:0} {q.Reasons(6)}"); }
+        var d1 = wq.Caravan(v1, Fd("Moorlands", "Biome_SoilGrade_Medium", 78), null, duo); var d2 = wq.Caravan(v2, Fd("Moorlands", "Biome_SoilGrade_Medium", 78), null, duo);
+        Ok(!(d1.Reasons(9) + d2.Reasons(9)).Contains("Dye") && !(d1.Reasons(9) + d2.Reasons(9)).Contains("Planks") && !d1.Reasons(9).Contains("habitants de plus"), "ce qui est commun disparaît");
+        Ok(d1.Pinned.Contains("Mushrooms (absent ici)") && d1.Pinned.Contains("Pipe") && d2.Pinned.Contains("20 fr Meat (rare ici)"), "différences et terrain affichés en premier");
+        v2.bonusEmbarkGoods.Add(Gw("[Mat Processed] Pipe", 2)); Ok(wq.Caravan(v1, Fd("Moorlands", "Biome_SoilGrade_Medium", 78), null, duo).Pinned.Contains("3 fr Pipe"), "seul l'écart de quantité compte");
+        Ok(d2.Reasons(9).Contains("Harpies : doués ici pour") && d1.Reasons(9).Contains("Lézards : "), "accord espèces et région");
         // Carte : lieux voisins et runes. Une bande de 12 x 5 cases, chacune touchant ses voisines.
         var WS = Eremite.WorldMap.WorldMB.Ws.State; var WM = Eremite.WorldMap.WorldMB.Wm.FieldsMap; WS.modifiers.Clear();
         for (int x = 0; x < 12; x++) for (int y = 0; y < 5; y++) { var f9 = new Eremite.WorldMap.WorldField { Biome = royal.Biome, State = new Eremite.WorldMap.WorldFieldState { field = V(x, y), firstRevealYear = x < 5 ? 3 : -1 } }; WM[V(x, y)] = f9; WS.fields[V(x, y)] = f9.State; }

@@ -15,7 +15,7 @@ namespace StormAdvisor
     [BepInPlugin("gatooz.stormadvisor", "Storm Advisor", Version)]
     public class Plugin : BaseUnityPlugin
     {
-        public const string Version = "0.6.3";
+        public const string Version = "0.6.4";
 
         class Slot { public object Option; public RectTransform Rect; public Rating Rating; public bool Small; public Transform Hex; }
         class Root { public bool WasFront; public Component Comp; public Kind? Kind; public bool Shown; public float ShownAt, NextLook; }
@@ -287,10 +287,11 @@ namespace StormAdvisor
             if (panel != null)
             {
                 var current = Refl.Get(panel, "current"); caravan = Refl.Get(current, "state"); shown = Shown(current); var cs = new List<Slot>();
+                var states = Refl.Items(Refl.Get(panel, "slots")).Where(o => o as Component != null && Visible((Component)o)).Select(o => Refl.Get(o, "state")).Where(x => x != null).ToList();
                 foreach (var o in Refl.Items(Refl.Get(panel, "slots")))
                 {
                     var c = o as Component; var st = Refl.Get(o, "state"); if (c == null || st == null || !Visible(c)) continue;
-                    var r = world.Caravan(st, field, Shown(o)); if (r != null) cs.Add(new Slot { Option = st, Rect = c.transform as RectTransform, Rating = r });
+                    var r = world.Caravan(st, field, Shown(o), states); if (r != null) cs.Add(new Slot { Option = st, Rect = c.transform as RectTransform, Rating = r });
                 }
                 Rating.Compare(cs.Select(x => x.Rating).ToList()); nc = cs.Count; l.AddRange(cs);
             }

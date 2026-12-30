@@ -190,18 +190,51 @@ namespace StormAdvisor
             return c;
         }
 
-        public Rating Caravan(object s, object field, IList<KeyValuePair<string, int>> shown = null)
+        /// <summary>Marchandises d'une caravane. Seule en lice, on ne montre que son supplément ; sinon tout, la comparaison retire le commun.</summary>
+        static Dictionary<string, int> Cargo(object s, bool everything)
+        {
+            var d = new Dictionary<string, int>();
+            foreach (var f in everything ? new[] { "embarkGoods", "bonusEmbarkGoods" } : new[] { "bonusEmbarkGoods" })
+                foreach (var g in Refl.Scan(Refl.Get(s, f), 3, null).Goods) { int o; d.TryGetValue(g.Key, out o); d[g.Key] = o + g.Value; }
+            return d;
+        }
+        int Extra(object s) { return Refl.Items(Refl.Get(s, "bonusEmbarkEffects")).OfType<string>().Sum(n => Villagers(Effect(n))); }
+
+        static string Here(string g, Ctx c)
+        {
+            if (c.Region == null || !(g.StartsWith("[Food Raw]") || g.StartsWith("[Mat Raw]"))) return "";
+            return c.Region.Main.Contains(g) ? " (présent ici)" : c.Region.Extra.Contains(g) ? " (rare ici)" : " (absent ici)";
+        }
+
+        /// <summary>Accord entre les espèces visibles et la région : ce que leurs spécialités permettent d'y récolter.</summary>
+        void Terrain(Dictionary<string, int> known, Ctx c, Rating r)
+        {
+            if (c.Region == null) return; float total = Math.Max(1, known.Values.Sum());
+            foreach (var k in known)
+            {
+                RaceInfo race; if (!Db.Races.TryGetValue(k.Key, out race)) continue; float share = k.Value / total;
+                var good = Db.Buildings.Values.Where(b => (b.Kind == "GathererHut" || b.Kind == "FishingHut" || b.Kind == "Mine") && b.Tags.Any(race.Tags.Contains))
+                    .SelectMany(b => b.Recipes.Select(x => x.Good)).Distinct().Where(c.Region.Main.Contains).ToList();
+                if (good.Count > 0) r.Add(Math.Min(10, good.Count * 3.5f) * share, race.Label + " : doués ici pour " + string.Join(", ", good.Take(3).Select(g => game.Label(g)).ToArray()));
+            }
+        }
+
+        public Rating Caravan(object s, object field, IList<KeyValuePair<string, int>> shown = null, IList<object> all = null)
         {
             int hidden; var known = Known(s, shown, out hidden); if (known.Count == 0) return null;   // rien de lisible : pas de lettre plutôt qu'une lettre fausse
             var c = Context(field, s, shown);
             var r = new Rating(38) { Title = string.Join(" + ", known.Select(x => x.Value + " " + People(x.Key)).ToArray()) + (hidden > 0 ? " + " + hidden + " espèce" + (hidden > 1 ? "s" : "") + " inconnue" + (hidden > 1 ? "s" : "") : "") };
             int pop = known.Values.Sum(); r.Add(Math.Min(20, pop * 2), pop + " habitants visibles");
-            var goods = new Dictionary<string, int>(); int extra = 0;
-            // Les marchandises de base sont les mêmes pour toutes les caravanes : seul le supplément les départage.
-            foreach (var g in Refl.Scan(Refl.Get(s, "bonusEmbarkGoods"), 3, null).Goods) goods[g.Key] = g.Value;
-            foreach (var n in Refl.Items(Refl.Get(s, "bonusEmbarkEffects")).OfType<string>()) extra += Villagers(Effect(n));
-            if (extra > 0) r.Add(Math.Min(12, extra * 2.4f), extra + " habitants en plus");
-            if (goods.Count > 0) { var best = goods.OrderByDescending(g => Unit(g.Key, c) * g.Value).First(); r.Add(Math.Min(16, goods.Sum(g => Unit(g.Key, c) * g.Value) * 4), "en plus : " + best.Value + " " + game.Label(best.Key)); }
+            // Ce que toutes les caravanes apportent n'aide pas à choisir : seules les différences comptent.
+            var rivals = all == null ? new List<object>() : all.Where(x => !ReferenceEquals(x, s)).ToList();
+            var goods = Cargo(s, rivals.Count > 0); int extra = Extra(s);
+            foreach (var g in goods.Keys.ToList()) if (rivals.Count > 0) goods[g] -= rivals.Min(x => { int o; return Cargo(x, true).TryGetValue(g, out o) ? Math.Min(o, goods[g]) : 0; });
+            if (rivals.Count > 0) extra -= Math.Min(extra, rivals.Min(x => Extra(x)));
+            var own = goods.Where(g => g.Value > 0).OrderByDescending(g => Unit(g.Key, c) * g.Value).ToList();
+            if (extra > 0) r.Add(Math.Min(12, extra * 2.4f), extra + " habitants de plus que les autres");
+            if (own.Count > 0) r.Add(Math.Min(16, own.Sum(g => Unit(g.Key, c) * g.Value) * 5), null);
+            r.Pinned = own.Count > 0 ? (rivals.Count > 0 ? "En plus des autres : " : "Apporte : ") + string.Join(", ", own.Take(4).Select(g => g.Value + " " + game.Label(g.Key) + Here(g.Key, c)).ToArray()) : "Aucune marchandise de plus que les autres";
+            Terrain(known, c, r);
             var shared = known.Keys.Where(Db.Races.ContainsKey).SelectMany(x => Db.Races[x].Needs.Select(n => n.Good)).GroupBy(g => g).Where(g => g.Count() > 1).Select(g => game.Label(g.Key)).ToList();
             if (shared.Count > 0) r.Add(Math.Min(9, shared.Count * 2.5f), "besoins communs : " + string.Join(", ", shared.Take(3).ToArray()));
             if (c.SoilLevel >= 2 && known.Keys.Any(x => Db.Races.ContainsKey(x) && Db.Races[x].Tags.Contains("Farming"))) r.Add(4, "bons fermiers sur une terre fertile");
@@ -299,7 +332,9 @@ namespace StormAdvisor
             }
             var r = new Rating(58) { Title = title + (cost > 0 ? " (" + cost.Value.ToString("0") + " pt" + (cost > 1 ? "s" : "") + ")" : "") };
             float ratio = value / Math.Max(1, cost ?? 2);
-            r.Add(Math.Max(-40, Math.Min(38, 22 * (float)Math.Log(ratio, 2))), cost > 0 ? (ratio >= 1.25f ? "très rentable pour son prix" : ratio >= 0.8f ? "prix correct" : "cher pour ce que ça apporte") : "prix non lu");
+            bool fair = cost > 0 && ratio >= 0.8f && ratio < 1.25f;
+            r.Add(Math.Max(-40, Math.Min(38, 22 * (float)Math.Log(ratio, 2))), fair ? null : cost > 0 ? (ratio >= 1.25f ? "très rentable pour son prix" : "cher pour ce que ça apporte") : "prix non lu");
+            if (fair) r.Add(0, "prix correct");
             if (lasting != null) r.Pinned = char.ToUpper(lasting[0]) + lasting.Substring(1);
             if (!string.IsNullOrEmpty(why)) r.Add(0, why);
             return r.Clamp();
