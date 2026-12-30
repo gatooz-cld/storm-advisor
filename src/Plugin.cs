@@ -15,7 +15,7 @@ namespace StormAdvisor
     [BepInPlugin("gatooz.stormadvisor", "Storm Advisor", Version)]
     public class Plugin : BaseUnityPlugin
     {
-        public const string Version = "0.6.0";
+        public const string Version = "0.6.1";
 
         class Slot { public object Option; public RectTransform Rect; public Rating Rating; public bool Small; public Transform Hex; }
         class Root { public bool WasFront; public Component Comp; public Kind? Kind; public bool Shown; public float ShownAt, NextLook; }
@@ -260,25 +260,44 @@ namespace StormAdvisor
             worldSlots = at.Where((s, i) => i >= top.Count || top[i] == null || !InPopup(top[i].transform)).ToList();
         }
 
+        /// <summary>Portraits d'une caravane dont le nombre d'habitants est affiché ; ceux marqués « ? » n'en ont pas.</summary>
+        static List<KeyValuePair<string, int>> Shown(object caravanSlot)
+        {
+            var l = new List<KeyValuePair<string, int>>();
+            foreach (var o in Refl.Items(Refl.Get(caravanSlot, "raceSlots")))
+            {
+                var c = o as Component; if (c == null || !c.gameObject.activeInHierarchy) continue;
+                int n = 0; if (!Texts(c).Any(t => int.TryParse(Refl.Clean(Refl.Get(t, "text") as string), out n) && n > 0)) continue;
+                string race = null;
+                foreach (var f in Refl.Fields(c.GetType()))
+                {
+                    object v; try { v = f.GetValue(c); } catch { continue; }
+                    var s = v as string ?? (Refl.IsKind(v, "RaceModel") ? Refl.NameOf(v) : null); if (s != null && Db.Races.ContainsKey(s)) { race = s; break; }
+                }
+                l.Add(new KeyValuePair<string, int>(race, n));
+            }
+            return l;
+        }
+
         void Embark(List<Slot> l)
         {
-            var field = Refl.Get(embark, "field"); object caravan = null; int nc = 0, nb = 0;
+            var field = Refl.Get(embark, "field"); object caravan = null; List<KeyValuePair<string, int>> shown = null; int nc = 0, nb = 0;
             var panel = embark.GetComponentsInChildren<MonoBehaviour>(false).FirstOrDefault(m => m != null && m.GetType().Name == "CaravanPickPanel") as Component;
             if (panel == null) { var fp = Refl.Get(embark, "fieldPanel"); panel = Refl.Get(fp, "caravans") as Component; }
             if (panel != null)
             {
-                caravan = Refl.Get(Refl.Get(panel, "current"), "state"); var cs = new List<Slot>();
+                var current = Refl.Get(panel, "current"); caravan = Refl.Get(current, "state"); shown = Shown(current); var cs = new List<Slot>();
                 foreach (var o in Refl.Items(Refl.Get(panel, "slots")))
                 {
                     var c = o as Component; var st = Refl.Get(o, "state"); if (c == null || st == null || !Visible(c)) continue;
-                    var r = world.Caravan(st, field); if (r != null) cs.Add(new Slot { Option = st, Rect = c.transform as RectTransform, Rating = r });
+                    var r = world.Caravan(st, field, Shown(o)); if (r != null) cs.Add(new Slot { Option = st, Rect = c.transform as RectTransform, Rating = r });
                 }
                 Rating.Compare(cs.Select(x => x.Rating).ToList()); nc = cs.Count; l.AddRange(cs);
             }
             var pick = Refl.Get(embark, "pickScreen") as Component;
             if (pick != null && Visible(pick))
             {
-                var ctx = world.Context(field, caravan); var seen = new HashSet<object>();
+                var ctx = world.Context(field, caravan, shown); var seen = new HashSet<object>();
                 foreach (var c in pick.GetComponentsInChildren<MonoBehaviour>(false))
                 {
                     if (c == null || c == pick || !Refl.IsGame(c.GetType())) continue;
@@ -336,7 +355,7 @@ namespace StormAdvisor
                     for (int i = 0; i < spots.Length; i++) Badge(spots[i], at[i].Key.Rating, at[i].Key.Rating.Score >= best);
                 }
             if (showDetails.Value || topLeftOnly.Value)
-                Panel(k, worldSlots.Max(s => s.Rating.Score), worldSlots.OrderBy(s => s.Small).ThenByDescending(s => s.Rating.Score).Take(9), embarking ? Screen.width / 2f - 215 * k : Screen.width - 442 * k, (embarking ? 74 : 110) * k);
+                Panel(k, worldSlots.Max(s => s.Rating.Score), worldSlots.OrderBy(s => s.Small).ThenByDescending(s => s.Rating.Score).Take(14), embarking ? Screen.width / 2f - 215 * k : Screen.width - 442 * k, (embarking ? 74 : 110) * k);
         }
 
         void LoadOverrides()
@@ -562,7 +581,7 @@ namespace StormAdvisor
             part("Réglages", () => sb.AppendLine(string.Format("effets {0}, bâtiments {1}, produits {2}, ordres {3}, espèces {4}", game.Effects.Count, game.Buildings.Count, game.Goods.Count, game.Orders.Count, game.Races.Count)));
             part("Piliers proposés", () => { var c = game.CornerstoneOptions(); sb.AppendLine(c == null ? "NON LUS" : string.Join(", ", c.ToArray())); });
             part("Notes affichées", () => { foreach (var s in slots) sb.AppendLine(kind + " | n°" + s.Rating.Rank + " " + s.Rating.Grade + " " + s.Rating.Score.ToString("0") + " | " + s.Rating.Title + " | " + s.Rating.Reasons(9)); });
-            part("Notes avant la partie", () => { sb.AppendLine(worldNote); foreach (var s in worldSlots) { Box b; Spot(s, out b); sb.AppendLine((s.Hex != null ? "lieu" : s.Small ? "bonus" : "caravane") + " | " + s.Rating.Grade + " " + s.Rating.Score.ToString("0") + " | " + s.Rating.Title + " | " + s.Rating.Reasons(9) + string.Format(" @ {0:0},{1:0} {2:0}x{3:0}", b.X, b.Y, b.W, b.H)); } });
+            part("Notes avant la partie", () => { sb.AppendLine(worldNote); if (embarking) { var pn = Refl.Get(Refl.Get(embark, "fieldPanel"), "caravans"); foreach (var o in Refl.Items(Refl.Get(pn, "slots"))) { var st = Refl.Get(o, "state"); sb.AppendLine("caravane : portraits " + string.Join(", ", Shown(o).Select(x => (x.Key ?? "?") + "=" + x.Value).ToArray()) + " ; révélées " + Refl.Get(st, "revealedRaces") + " ; suppléments " + string.Join(", ", Refl.Scan(Refl.Get(st, "bonusEmbarkGoods"), 3, null).Goods.Select(g => g.Key + "×" + g.Value).ToArray())); } } foreach (var s in worldSlots) { Box b; Spot(s, out b); sb.AppendLine((s.Hex != null ? "lieu" : s.Small ? "bonus" : "caravane") + " | " + s.Rating.Grade + " " + s.Rating.Score.ToString("0") + " | " + s.Rating.Title + " | " + s.Rating.Reasons(9) + string.Format(" @ {0:0},{1:0} {2:0}x{3:0}", b.X, b.Y, b.W, b.H)); } });
             part("Premier plan", () =>
             {
                 sb.AppendLine("mesure " + Pointer.State + " ; choix caché=" + covered);

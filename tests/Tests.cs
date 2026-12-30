@@ -151,12 +151,20 @@ static class T
         Ok(k1.Score > k2.Score, "caravane mieux garnie devant");
         var c3 = Cv(2, new[] { "Lizard", "Foxes", "Bat" }, ("Lizard", 6), ("Foxes", 2), ("Bat", 5)); c3.embarkGoods.AddRange(c1.embarkGoods); c3.bonusEmbarkGoods.AddRange(c1.bonusEmbarkGoods);
         var k3 = wr.Caravan(c3, royal); Ok(k3.Score == k1.Score && k3.Title == k1.Title && !wr.Context(royal, c3).Races.ContainsKey("Bat"), "l'espèce cachée ne change ni la note ni le texte");
+        // Cas vu en jeu : l'espèce visible n'est pas la première de la liste interne.
+        var c4 = Cv(1, new[] { "Human", "Beaver", "Harpy" }, ("Harpy", 7), ("Beaver", 2)); c4.embarkGoods.Add(new Eremite.WorldMap.GoodW { name = "[Mat Processed] Parts", amount = 20 });
+        KeyValuePair<string, int>[] Sh(params (string, int)[] v9) => v9.Select(x => new KeyValuePair<string, int>(x.Item1, x.Item2)).ToArray();
+        var k4 = wr.Caravan(c4, royal, Sh(("Harpy", 7))); Console.WriteLine($"  CARAVANE {k4.Title} {k4.Score:0} {k4.Reasons(5)}");
+        Ok(k4.Title == "7 Harpies + 2 espèces inconnues" && k4.Reasons(5).Contains("7 habitants visibles") && !k4.Reasons(9).Contains("Parts"), "portraits de l'écran");
+        Ok(wr.Caravan(c4, royal, Sh((null, 7))).Title == k4.Title, "portrait sans espèce : retrouvé par son nombre"); Ok(wr.Caravan(Cv(1, new[] { "Human" }, ("Bat", 3)), royal) == null, "illisible : pas de lettre");
+        var hb = wr.Bonus(new Eremite.WorldMap.ConditionPickState { name = "Herbalist's Camp", cost = 4 }, cb0()); Ok(hb == null || !hb.Reasons(5).Contains("+ +"), "pas de signe en double");
+        Ctx cb0() => wr.Context(royal, c1);
         var cb = wr.Context(royal, c1); Ok(cb.SoilLevel == 2 && cb.Races["Lizard"] == 6, "contexte d'embarquement");
         Rating Bo(string g, int n9, int cost9, Ctx x = null) => wr.Bonus(new Eremite.WorldMap.GoodPickState { name = g, amount = n9, cost = cost9 }, x ?? cb);
         foreach (var (g, n9, p9) in new[] { ("[Needs] Boots", 30, 1), ("[Food Raw] Eggs", 20, 1), ("[Food Raw] Roots", 20, 1), ("[Food Raw] Vegetables", 30, 2), ("[Mat Raw] Stone", 30, 2), ("[Mat Processed] Planks", 30, 2), ("[Mat Raw] Wood", 40, 1), ("[Mat Processed] Parts", 3, 3) }) { var q = Bo(g, n9, p9); Console.WriteLine($"  BONUS {q.Grade} {q.Score:0} {q.Title} {q.Reasons(3)}"); }
         Ok(Bo("[Needs] Boots", 30, 1).Score > Bo("[Needs] Boots", 30, 3).Score, "le prix compte"); Ok(Bo("[Needs] Boots", 30, 1).Score > Bo("[Needs] Boots", 30, 1, wr.Context(royal, Cv(1, new[] { "Beaver" }, ("Beaver", 6)))).Score, "les besoins de la caravane comptent");
         Ok(wr.Bonus(new Eremite.WorldMap.GoodPickState { name = "inconnu" }, cb) == null && WorldReader.IsOption(new Eremite.WorldMap.ConditionPickState()) && !WorldReader.IsOption("x"), "bonus inconnu : pas de lettre");
-        set.effects = set.effects.Append(new NewVillagersEffectModel { name = "Embark Villagers 3", amount = 3 }).ToArray(); var gr2 = new GameReader(); var vb = new WorldReader(gr2).Bonus(new Eremite.WorldMap.ConditionPickState { name = "Embark Villagers 3", cost = 2 }, cb); Console.WriteLine($"  BONUS {vb.Grade} {vb.Score:0} {vb.Title}"); Ok(vb.Title.StartsWith("+3 habitants"), "habitants en bonus");
+        set.effects = set.effects.Append(new NewVillagersEffectModel { name = "Embark Villagers 3", amount = 3 }).ToArray(); var gr2 = new GameReader(); var vb = new WorldReader(gr2).Bonus(new Eremite.WorldMap.ConditionPickState { name = "Embark Villagers 3", cost = 2 }, cb); Console.WriteLine($"  BONUS {vb.Grade} {vb.Score:0} {vb.Title}"); Ok(vb.Title.StartsWith("3 habitants"), "habitants en bonus");
         // Fenêtre posée devant le choix (encyclopédie…)
         bool wf = false; Ok(!Layout.Covered(0, 8, ref wf) && !wf, "jamais vue devant : on n'efface rien"); Ok(!Layout.Covered(8, 0, ref wf) && wf, "choix au premier plan");
         Ok(!Layout.Covered(6, 2, ref wf), "une infobulle sur une carte ne cache pas les lettres"); Ok(!Layout.Covered(0, 0, ref wf), "mesure absente : comme avant");

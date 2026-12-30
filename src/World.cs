@@ -91,26 +91,46 @@ namespace StormAdvisor
             return Refl.Items(Refl.Get(caravan, "villagers")).OfType<string>().Where(known.Contains).GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
         }
 
-        public Ctx Context(object field, object caravan)
+        /// <summary>
+        /// Portraits numérotés à l'écran (espèce si le portrait la donne, nombre affiché) : c'est la seule source sûre,
+        /// l'ordre des listes internes n'étant pas celui des portraits. Un nombre sans espèce est rapproché de l'unique groupe de cette taille.
+        /// </summary>
+        static Dictionary<string, int> Known(object caravan, IList<KeyValuePair<string, int>> shown, out int hidden)
         {
-            var c = new Ctx { Year = 1 }; int hidden;
-            if (caravan != null) foreach (var x in Known(caravan, out hidden)) c.Races[x.Key] = x.Value;
+            if (shown == null || shown.Count == 0) return Known(caravan, out hidden);
+            var groups = Refl.Items(Refl.Get(caravan, "villagers")).OfType<string>().GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
+            var known = new Dictionary<string, int>();
+            foreach (var p in shown)
+            {
+                var race = p.Key; if (race == null) { var same = groups.Where(g => g.Value == p.Value).ToList(); race = same.Count == 1 ? same[0].Key : "?"; }
+                int o; known.TryGetValue(race, out o); known[race] = o + p.Value;
+            }
+            hidden = Math.Max(0, Refl.Items(Refl.Get(caravan, "races")).Count() - shown.Count);
+            return known;
+        }
+        static string People(string race) { RaceInfo i; return Db.Races.TryGetValue(race, out i) ? i.Label : race == "?" ? "habitants" : race; }
+
+        public Ctx Context(object field, object caravan, IList<KeyValuePair<string, int>> shown = null)
+        {
+            var c = new Ctx { Year = 1, Label = game.Label }; int hidden;
+            if (caravan != null) foreach (var x in Known(caravan, shown, out hidden)) if (x.Key != "?") c.Races[x.Key] = x.Value;
             var biome = Refl.Get(field, "Biome"); string key, m;
             if (biome != null) { var names = new HashSet<string>(); Modifier(Refl.Get(Refl.Get(field, "State"), "field"), names); c.SoilLevel = game.SoilOf(biome, names, out key, out m); }
             return c;
         }
 
-        public Rating Caravan(object s, object field)
+        public Rating Caravan(object s, object field, IList<KeyValuePair<string, int>> shown = null)
         {
-            int hidden; var known = Known(s, out hidden); if (known.Count == 0 && hidden == 0) return null;
-            var c = Context(field, s);
-            var r = new Rating(38) { Title = string.Join(" + ", known.Select(x => x.Value + " " + game.Label(x.Key)).ToArray()) + (hidden > 0 ? " + " + hidden + " inconnue" + (hidden > 1 ? "s" : "") : "") };
+            int hidden; var known = Known(s, shown, out hidden); if (known.Count == 0) return null;   // rien de lisible : pas de lettre plutôt qu'une lettre fausse
+            var c = Context(field, s, shown);
+            var r = new Rating(38) { Title = string.Join(" + ", known.Select(x => x.Value + " " + People(x.Key)).ToArray()) + (hidden > 0 ? " + " + hidden + " espèce" + (hidden > 1 ? "s" : "") + " inconnue" + (hidden > 1 ? "s" : "") : "") };
             int pop = known.Values.Sum(); r.Add(Math.Min(20, pop * 2), pop + " habitants visibles");
             var goods = new Dictionary<string, int>(); int extra = 0;
-            foreach (var f in new[] { "embarkGoods", "bonusEmbarkGoods" }) foreach (var g in Refl.Scan(Refl.Get(s, f), 3, null).Goods) { int o; goods.TryGetValue(g.Key, out o); goods[g.Key] = o + g.Value; }
-            foreach (var f in new[] { "embarkEffects", "bonusEmbarkEffects" }) foreach (var n in Refl.Items(Refl.Get(s, f)).OfType<string>()) extra += Villagers(Effect(n));
-            if (extra > 0) r.Add(Math.Min(12, extra * 2.4f), "+" + extra + " habitants en bonus");
-            if (goods.Count > 0) { var best = goods.OrderByDescending(g => Unit(g.Key, c) * g.Value).First(); r.Add(Math.Min(16, goods.Sum(g => Unit(g.Key, c) * g.Value) * 4), "apporte " + best.Value + " " + game.Label(best.Key)); }
+            // Les marchandises de base sont les mêmes pour toutes les caravanes : seul le supplément les départage.
+            foreach (var g in Refl.Scan(Refl.Get(s, "bonusEmbarkGoods"), 3, null).Goods) goods[g.Key] = g.Value;
+            foreach (var n in Refl.Items(Refl.Get(s, "bonusEmbarkEffects")).OfType<string>()) extra += Villagers(Effect(n));
+            if (extra > 0) r.Add(Math.Min(12, extra * 2.4f), extra + " habitants en plus");
+            if (goods.Count > 0) { var best = goods.OrderByDescending(g => Unit(g.Key, c) * g.Value).First(); r.Add(Math.Min(16, goods.Sum(g => Unit(g.Key, c) * g.Value) * 4), "en plus : " + best.Value + " " + game.Label(best.Key)); }
             var shared = known.Keys.Where(Db.Races.ContainsKey).SelectMany(x => Db.Races[x].Needs.Select(n => n.Good)).GroupBy(g => g).Where(g => g.Count() > 1).Select(g => game.Label(g.Key)).ToList();
             if (shared.Count > 0) r.Add(Math.Min(9, shared.Count * 2.5f), "besoins communs : " + string.Join(", ", shared.Take(3).ToArray()));
             if (c.SoilLevel >= 2 && known.Keys.Any(x => Db.Races.ContainsKey(x) && Db.Races[x].Tags.Contains("Farming"))) r.Add(4, "bons fermiers sur une terre fertile");
@@ -162,11 +182,11 @@ namespace StormAdvisor
             if (name == null) return null;
             float value; string why, title; int people = Villagers(model);
             if (good) { int n = (int)(amount ?? 1); value = Unit(name, c) * n; title = n + " " + game.Label(name); why = c.Races.Keys.Any(x => Db.Races.ContainsKey(x) && Db.Races[x].Needs.Any(q => q.Good == name)) ? "besoin de ta caravane" : null; }
-            else if (people > 0) { value = people * 0.8f; title = "+" + people + " habitants"; why = "des bras dès le départ"; }
+            else if (people > 0) { value = people * 0.8f; title = people + " habitants"; why = "des bras dès le départ"; }
             else
             {
                 var b = model != null ? game.Rate(model, Kind.Cornerstone, new Scorer(c)) : new Scorer(c).Building(name); if (b == null) return null;
-                value = Math.Max(0.3f, (b.Score - 25) / 11); title = b.Title ?? game.Label(name); why = b.Reasons(1);
+                value = Math.Max(0.3f, (b.Score - 25) / 11); title = b.Title ?? game.Label(name); why = b.Why.Count == 0 ? null : b.Why.OrderByDescending(w => Math.Abs(w.Key)).First().Value;
             }
             var r = new Rating(58) { Title = title + (cost > 0 ? " (" + cost.Value.ToString("0") + " pt" + (cost > 1 ? "s" : "") + ")" : "") };
             float ratio = value / Math.Max(1, cost ?? 2);
