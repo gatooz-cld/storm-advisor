@@ -25,7 +25,7 @@ Sans r2modman : installe BepInEx 5 dans le dossier du jeu, puis copie `StormAdvi
 | --- | --- |
 | F7 | Afficher ou masquer les notes |
 | F8 | Ouvrir ou fermer le panneau des raisons, en haut à gauche (fermé par défaut) |
-| F10 | Écrire `BepInEx\StormAdvisor-diagnostic.txt` |
+| F10 | Écrire `BepInEx\StormAdvisor-diagnostic-partie.txt` (ou `-carte.txt` hors partie) |
 
 Touches, taille des lettres et mode « tout en haut à gauche » : `BepInEx\config\gatooz.stormadvisor.cfg`.
 
@@ -51,7 +51,7 @@ Ce sont des conseils, pas des statistiques de victoire.
 
 ## Limites connues
 
-Le mod est compilé et son moteur est testé sur une imitation du jeu, mais **elle n'a pas encore tourné dans le vrai jeu**. Le mod lit le jeu par réflexion : si un nom interne diffère, une note manque, sans planter. Dans ce cas, ouvre la fenêtre de choix concernée, appuie sur F10 et envoie le fichier de diagnostic.
+Le mod est compilé et son moteur est testé sur une imitation du jeu, et il tourne dans le vrai jeu (1.11.5R). Le mod lit le jeu par réflexion : si un nom interne diffère, une note manque, sans planter. Dans ce cas, ouvre la fenêtre de choix concernée, appuie sur F10 et envoie le fichier de diagnostic.
 
 ## Développement
 

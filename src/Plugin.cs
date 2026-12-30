@@ -15,7 +15,7 @@ namespace StormAdvisor
     [BepInPlugin("gatooz.stormadvisor", "Storm Advisor", Version)]
     public class Plugin : BaseUnityPlugin
     {
-        public const string Version = "0.5.6";
+        public const string Version = "0.5.7";
 
         class Slot { public object Option; public RectTransform Rect; public Rating Rating; }
         class Root { public bool WasFront; public Component Comp; public Kind? Kind; public bool Shown; public float ShownAt, NextLook; }
@@ -446,7 +446,7 @@ namespace StormAdvisor
         {
             var sb = new StringBuilder();
             Action<string, Action> part = (t, a) => { sb.AppendLine().AppendLine("## " + t); try { a(); } catch (Exception e) { sb.AppendLine("ERREUR " + e); } };
-            sb.AppendLine("Storm Advisor " + Version + " — jeu " + Application.version + " — Unity " + Application.unityVersion + " — " + Screen.width + "x" + Screen.height);
+            sb.AppendLine("Storm Advisor " + Version + " — jeu " + Application.version + " — Unity " + Application.unityVersion + " — " + Screen.width + "x" + Screen.height + " — " + DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss") + (game.InGame ? " — pendant une partie" : " — hors partie"));
             part("Temps pris par le mod", () => sb.AppendLine(string.Format("{0} passages, moyenne {1:0.00} ms, maximum {2:0.00} ms ; pendant un choix : {3} passages, moyenne {4:0.00} ms ; recherche des fenêtres : {6:0} ms en tout ; {5:0.000} % du temps",
                 ticks, totalMs / Math.Max(1, ticks), maxMs, choiceTicks, choiceMs / Math.Max(1, choiceTicks), totalMs / 10 / Math.Max(1, Time.unscaledTime - measuredSince), searchMs)));
             part("Fenêtres suivies", () => { foreach (var r in roots) sb.AppendLine(r.Comp.GetType().Name + "=" + r.Kind + " visible=" + r.Shown); });
@@ -502,6 +502,39 @@ namespace StormAdvisor
                 }
                 foreach (var t in Refl.GameTypes.Where(t => !typeof(Component).IsAssignableFrom(t) && !t.IsInterface && !t.Name.Contains("<") && Regex.IsMatch(t.Name, "^(WorldFieldState|Embark.*(State|Model|Service)|Caravan.*(State|Model)?|BiomeModel|WorldMapService|WorldEmbarkService|WorldModifier.*|ConditionsState)$"))) sb.AppendLine(desc(t));
             });
+            if (!game.InGame) part("Contenu de la carte du monde", () =>
+            {
+                Func<object, string> facts = o =>
+                {
+                    var f = Refl.Scan(o, 4, null); if (f.Empty) return null;
+                    return string.Join(" ; ", new[] { string.Join(", ", f.Races.Select(x => x.Key + "×" + x.Value).ToArray()), string.Join(", ", f.Goods.Select(x => x.Key + "×" + x.Value).ToArray()), string.Join(", ", f.Buildings.ToArray()), string.Join(", ", f.Effects.ToArray()) }.Where(x => x.Length > 0).ToArray());
+                };
+                Func<string, string> cut = t => t != null && t.Length > 900 ? t.Substring(0, 900) + "…" : t;
+                // Valeurs des services et de l'état de la carte
+                foreach (var hub in new[] { "WorldMB", "MB" })
+                {
+                    var t = Refl.FindType(hub); if (t == null) continue;
+                    foreach (var x in Refl.Statics(t, new Regex("^(World|Cycle|MetaState).*Service$")).Where(x => x.Value != null))
+                    {
+                        sb.AppendLine("SERVICE " + hub + "." + x.Key + " = " + desc(x.Value.GetType()) + " props { " + string.Join(", ", x.Value.GetType().GetProperties().Select(p => TypeName(p.PropertyType) + " " + p.Name).ToArray()) + " } méthodes { " + string.Join(", ", x.Value.GetType().GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.DeclaredOnly).Where(m => !m.IsSpecialName).Select(m => TypeName(m.ReturnType) + " " + m.Name + "(" + string.Join(",", m.GetParameters().Select(p => TypeName(p.ParameterType)).ToArray()) + ")").ToArray()) + " }");
+                    }
+                }
+                // Ce que montre chaque élément visible : espèces, produits, effets
+                foreach (var g in Resources.FindObjectsOfTypeAll<MonoBehaviour>().Where(m => m != null && m.gameObject.scene.IsValid() && m.isActiveAndEnabled && Refl.IsGame(m.GetType())).GroupBy(m => m.GetType()))
+                {
+                    bool named = Regex.IsMatch(g.Key.FullName, "WorldMap|Embark|Caravan"); int n = 0;
+                    foreach (var m in g)
+                    {
+                        if (n >= 12) break;
+                        Box b; var rt = m.transform as RectTransform; bool on = rt != null && ScreenBox(rt, out b); if (!on && !named) continue;
+                        string f; try { f = cut(facts(m)); } catch (Exception e) { f = "erreur " + e.Message; }
+                        if (f == null) continue;
+                        n++; b = new Box(); if (rt != null) ScreenBox(rt, out b);
+                        sb.AppendLine(g.Key.Name + " \"" + m.name + "\" dans \"" + (m.transform.parent == null ? "" : m.transform.parent.name) + "\" @ " + string.Format("{0:0},{1:0} {2:0}x{3:0}", b.X, b.Y, b.W, b.H) + " : " + f);
+                    }
+                }
+                foreach (var t in Refl.GameTypes.Where(t => !t.IsInterface && !t.Name.Contains("<") && (t.FullName.Contains("Embark") || t.FullName.Contains("Caravan")))) sb.AppendLine("TYPE " + desc(t));
+            });
             part("Types utiles", () =>
             {
                 foreach (var t in Refl.GameTypes.Where(t => !t.Name.Contains("<") && Regex.IsMatch(t.Name, "^(I?(Cornerstones|ReputationRewards|Newcomers|Orders|Villagers|Storage|Hostility|Reputation|GameContent)Service|Order(State|PickState|Model)|RewardPickState|ReputationReward.*|Newcomer.*|ContentState|ActorsState|VillagerState|HostilityState|ReputationState)$")))
@@ -509,8 +542,10 @@ namespace StormAdvisor
             });
             try
             {
-                var path = Path.Combine(Paths.BepInExRootPath, "StormAdvisor-diagnostic.txt");
-                File.WriteAllText(path, sb.ToString()); Say("Diagnostic écrit : BepInEx\\StormAdvisor-diagnostic.txt"); Logger.LogInfo(path);
+                // Deux noms : le fichier pris sur la carte du monde ne remplace pas celui pris pendant une partie.
+                var file = game.InGame ? "StormAdvisor-diagnostic-partie.txt" : "StormAdvisor-diagnostic-carte.txt";
+                var path = Path.Combine(Paths.BepInExRootPath, file);
+                File.WriteAllText(path, sb.ToString()); Say("Diagnostic écrit : BepInEx\\" + file, 10); Logger.LogInfo(path);
             }
             catch (Exception e) { Say("Diagnostic impossible : " + e.Message); }
         }
